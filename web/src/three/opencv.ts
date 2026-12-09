@@ -463,6 +463,42 @@ export function fitCamera(camera: THREE.PerspectiveCamera, controls: OrbitContro
   camera.near = Math.max(1, distance / 100);
   camera.far = distance * 20;
   controls.target.copy(center);
+  const state = controls as unknown as { _sphericalDelta?: THREE.Spherical; _panOffset?: THREE.Vector3 };
+  state._sphericalDelta?.set(0, 0, 0);
+  state._panOffset?.set(0, 0, 0);
+  controls.update();
+  camera.updateProjectionMatrix();
+}
+
+export type ViewPreset = "fit" | "side" | "three-quarter" | "top" | "behind";
+
+/** 以同一包围球为基础提供视角预设；只改相机位置和 target，不改变 OrbitControls 配置。 */
+export function applyViewPreset(
+  camera: THREE.PerspectiveCamera,
+  controls: OrbitControls,
+  points: THREE.Vector3[],
+  preset: Exclude<ViewPreset, "fit">,
+): void {
+  const box = new THREE.Box3();
+  for (const point of points) box.expandByPoint(point);
+  if (box.isEmpty()) return;
+  const center = box.getCenter(new THREE.Vector3());
+  const radius = Math.max(box.getSize(new THREE.Vector3()).length() * 0.5, 1);
+  const directions: Record<Exclude<ViewPreset, "fit">, THREE.Vector3> = {
+    side: new THREE.Vector3(-1, 0, 0),
+    "three-quarter": new THREE.Vector3(-1.15, 0.68, 0.82),
+    top: new THREE.Vector3(0, 1, 0.001),
+    behind: new THREE.Vector3(0, 0, 1),
+  };
+  const direction = directions[preset].normalize();
+  const distance = (radius * 0.9) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  camera.position.copy(center).addScaledVector(direction, distance * 0.75);
+  camera.near = Math.max(1, distance / 100);
+  camera.far = distance * 20;
+  controls.target.copy(center);
+  const state = controls as unknown as { _sphericalDelta?: THREE.Spherical; _panOffset?: THREE.Vector3 };
+  state._sphericalDelta?.set(0, 0, 0);
+  state._panOffset?.set(0, 0, 0);
   controls.update();
   camera.updateProjectionMatrix();
 }
