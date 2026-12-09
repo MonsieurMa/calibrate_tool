@@ -1,0 +1,483 @@
+import * as THREE from "three";
+import { CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
+import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+export const PALETTE = {
+  primary: 0x6d5dfc,
+  coral: 0xff6b6b,
+  mint: 0x4ecdc4,
+  shadow: 0xb8bcc2,
+  text: 0x3d4451,
+  base: 0xe0e5ec,
+};
+
+export interface BoardSpec {
+  kind: "chessboard" | "circles" | "charuco";
+  rows: number;
+  cols: number;
+  square_size_mm: number;
+}
+
+export interface Pose {
+  rvec: number[];
+  tvec: number[];
+}
+
+/** OpenCV 相机坐标系（x 右、y 下、z 前）→ Three.js（x 右、y 上、z 朝观察者）：绕 x 轴转 180°。 */
+export function opencvGroup(): THREE.Group {
+  const group = new THREE.Group();
+  group.rotation.x = Math.PI;
+  return group;
+}
+
+export function rodrigues(rvec: number[]): THREE.Matrix3 {
+  const [x, y, z] = rvec;
+  const theta = Math.hypot(x, y, z);
+  if (theta < 1e-12) return new THREE.Matrix3();
+  const kx = x / theta;
+  const ky = y / theta;
+  const kz = z / theta;
+  const c = Math.cos(theta);
+  const s = Math.sin(theta);
+  const v = 1 - c;
+  return new THREE.Matrix3(
+    c + kx * kx * v, kx * ky * v - kz * s, kx * kz * v + ky * s,
+    ky * kx * v + kz * s, c + ky * ky * v, ky * kz * v - kx * s,
+    kz * kx * v - ky * s, kz * ky * v + kx * s, c + kz * kz * v,
+  );
+}
+
+export function poseMatrix(pose: Pose): THREE.Matrix4 {
+  const rotation = rodrigues(pose.rvec);
+  return new THREE.Matrix4().set(
+    rotation.elements[0], rotation.elements[3], rotation.elements[6], pose.tvec[0],
+    rotation.elements[1], rotation.elements[4], rotation.elements[7], pose.tvec[1],
+    rotation.elements[2], rotation.elements[5], rotation.elements[8], pose.tvec[2],
+    0, 0, 0, 1,
+  );
+}
+
+export interface Intrinsics {
+  fx: number;
+  fy: number;
+  cx: number;
+  cy: number;
+}
+
+export interface DisplayIntrinsics extends Intrinsics {
+  width: number;
+  height: number;
+  scale: number;
+}
+
+/**
+ * 把像素单位的针孔模型缩放到适合与毫米级标定板同场展示的比例。
+ * 仅影响 3D 显示；投影关系保持不变，板位姿仍使用真实毫米坐标。
+ */
+export function displayIntrinsics(
+  k: Intrinsics,
+  width: number,
+  height: number,
+  depth: number,
+  ratio = 0.22,
+): DisplayIntrinsics {
+  const scale = Math.max(0.04, Math.min(1, (Math.max(1, depth) * ratio) / Math.max(1, k.fx)));
+  return scaleIntrinsics(k, width, height, scale);
+}
+
+export function scaleIntrinsics(k: Intrinsics, width: number, height: number, scale: number): DisplayIntrinsics {
+  return {
+    fx: k.fx * scale,
+    fy: k.fy * scale,
+    cx: k.cx * scale,
+    cy: k.cy * scale,
+    width: width * scale,
+    height: height * scale,
+    scale,
+  };
+}
+
+export function intrinsicsFromMatrix(matrix: number[][]): Intrinsics {
+  return { fx: matrix[0][0], fy: matrix[1][1], cx: matrix[0][2], cy: matrix[1][2] };
+}
+
+export function projectPoint(k: Intrinsics, distortion: number[], pose: Pose, point: number[]): [number, number] {
+  const rotation = rodrigues(pose.rvec);
+  const e = rotation.elements;
+  const xc = e[0] * point[0] + e[3] * point[1] + e[6] * point[2] + pose.tvec[0];
+  const yc = e[1] * point[0] + e[4] * point[1] + e[7] * point[2] + pose.tvec[1];
+  const zc = e[2] * point[0] + e[5] * point[1] + e[8] * point[2] + pose.tvec[2];
+  const x = xc / zc;
+  const y = yc / zc;
+  const [k1 = 0, k2 = 0, p1 = 0, p2 = 0, k3 = 0] = distortion;
+  const r2 = x * x + y * y;
+  const radial = 1 + k1 * r2 + k2 * r2 * r2 + k3 * r2 * r2 * r2;
+  const xd = x * radial + 2 * p1 * x * y + p2 * (r2 + 2 * x * x);
+  const yd = y * radial + p1 * (r2 + 2 * y * y) + 2 * p2 * x * y;
+  return [k.fx * xd + k.cx, k.fy * yd + k.cy];
+}
+
+export function line(points: THREE.Vector3[], color: number, dashed = false, opacity = 1): THREE.Line {
+  const geometry = new THREE.BufferGeometry().setFromPoints(points);
+  const material = dashed
+    ? new THREE.LineDashedMaterial({ color, dashSize: 12, gapSize: 8, transparent: opacity < 1, opacity })
+    : new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity });
+  const object = new THREE.Line(geometry, material);
+  if (dashed) object.computeLineDistances();
+  return object;
+}
+
+/** 坐标轴统一使用线段 + 锥形箭头，保证每个轴方向可读。 */
+function axisArrow(group: THREE.Group, direction: THREE.Vector3, size: number, color: number): void {
+  const end = direction.clone().multiplyScalar(size);
+  group.add(line([new THREE.Vector3(), end], color));
+  const headLength = Math.min(Math.max(size * 0.1, 2.5), 26);
+  const headRadius = Math.max(headLength * 0.3, 0.8);
+  const cone = new THREE.Mesh(
+    new THREE.ConeGeometry(headRadius, headLength, 12),
+    new THREE.MeshBasicMaterial({ color }),
+  );
+  cone.position.copy(end).addScaledVector(direction, -headLength / 2);
+  cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
+  group.add(cone);
+}
+
+export function frameAxes(size: number, labels = false): THREE.Group {
+  const group = new THREE.Group();
+  const axes: [THREE.Vector3, number][] = [
+    [new THREE.Vector3(1, 0, 0), 0xd9534f],
+    [new THREE.Vector3(0, 1, 0), 0x5cb85c],
+    [new THREE.Vector3(0, 0, 1), 0x5b9bd5],
+  ];
+  for (const [direction, color] of axes) {
+    axisArrow(group, direction, size, color);
+  }
+  if (labels) {
+    const names = ["x", "y", "z"];
+    axes.forEach(([direction], index) => {
+      const sprite = screenLabel(names[index], "#3d4451", 0.032);
+      sprite.position.copy(direction.clone().multiplyScalar(size * 1.15));
+      group.add(sprite);
+    });
+  }
+  return group;
+}
+
+/** 像素坐标系只有 u/v；u 对应图像 x 方向，v 对应图像 y 方向，没有 z。 */
+export function pixelAxes(size: number, labels = false): THREE.Group {
+  const group = new THREE.Group();
+  const axes: [THREE.Vector3, number, string][] = [
+    [new THREE.Vector3(1, 0, 0), 0xd9534f, "u"],
+    [new THREE.Vector3(0, 1, 0), 0x5cb85c, "v"],
+  ];
+  for (const [direction, color, name] of axes) {
+    axisArrow(group, direction, size, color);
+  }
+  if (labels) {
+    axes.forEach(([direction, _color, name]) => {
+      const label = screenLabel(name, "#3d4451", 0.032);
+      label.position.copy(direction.clone().multiplyScalar(size * 1.15));
+      group.add(label);
+    });
+  }
+  return group;
+}
+
+/** 图像坐标系：原点在主点，x/y 轴与相机 x/y 轴平行（OpenCV 约定 y 向下）。 */
+export function imageAxes(size: number, labels = false): THREE.Group {
+  const group = new THREE.Group();
+  const axes: [THREE.Vector3, number, string][] = [
+    [new THREE.Vector3(1, 0, 0), 0xd9534f, "x"],
+    [new THREE.Vector3(0, 1, 0), 0x5cb85c, "y"],
+  ];
+  for (const [direction, color] of axes) {
+    axisArrow(group, direction, size, color);
+  }
+  if (labels) {
+    axes.forEach(([direction, _color, name]) => {
+      const label = screenLabel(name, "#3d4451", 0.032);
+      label.position.copy(direction.clone().multiplyScalar(size * 1.15));
+      group.add(label);
+    });
+  }
+  return group;
+}
+
+/** 带箭头的坐标变换连线，用于“外参/内参”教学标注。 */
+export function transformArrow(
+  start: THREE.Vector3,
+  end: THREE.Vector3,
+  color: number,
+  opacity = 0.9,
+): THREE.Group {
+  const group = new THREE.Group();
+  const direction = end.clone().sub(start);
+  const length = direction.length();
+  if (length > 1e-6) {
+    const head = Math.min(12, Math.max(4, length * 0.08));
+    const shaftEnd = end.clone().addScaledVector(direction.clone().normalize(), -head);
+    const shaftLength = start.distanceTo(shaftEnd);
+    const radius = Math.max(1.2, Math.min(4, length * 0.006));
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius, radius, shaftLength, 10),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity }),
+    );
+    shaft.position.copy(start).add(shaftEnd).multiplyScalar(0.5);
+    shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.clone().normalize());
+    group.add(shaft);
+    const cone = new THREE.Mesh(
+      new THREE.ConeGeometry(head * 0.55, head, 12),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity }),
+    );
+    cone.position.copy(end);
+    cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
+    group.add(cone);
+  }
+  return group;
+}
+
+export function textSprite(text: string, color: string): CSS2DObject {
+  // 普通注记统一使用浅灰；少数真值等特殊标签允许传入自己的颜色。
+  const displayColor = color === "#3d4451" ? "#9aa4b5" : color;
+  const outer = document.createElement("div");
+  outer.dataset.labelText = text;
+  outer.style.pointerEvents = "none";
+  const inner = document.createElement("span");
+  inner.textContent = text;
+  inner.style.display = "inline-block";
+  inner.style.padding = "1px 5px";
+  inner.style.borderRadius = "999px";
+  inner.style.fontFamily = "Inter, system-ui, sans-serif";
+  inner.style.fontSize = "9px";
+  inner.style.fontWeight = "400";
+  inner.style.lineHeight = "1.1";
+  inner.style.color = displayColor;
+  inner.style.opacity = "0.82";
+  inner.style.textShadow = "0 0 4px rgba(224, 229, 236, 0.7)";
+  inner.style.whiteSpace = "nowrap";
+  inner.style.willChange = "transform";
+  outer.appendChild(inner);
+  return new CSS2DObject(outer);
+}
+
+/** 屏幕空间恒定字号的标签：场景远近变化时文字大小不变。 */
+export function screenLabel(text: string, color = "#3d4451", scale = 0.04): CSS2DObject {
+  const label = textSprite(text, color);
+  const inner = label.element.firstElementChild as HTMLElement | null;
+  if (inner) inner.style.fontSize = `${Math.round(Math.max(12, Math.min(15, scale * 400)))}px`;
+  return label;
+}
+
+/** 针孔相机线框（OpenCV 坐标系）：视锥四条棱 + 像平面矩形 + 光轴；f 取 fx。 */
+export function makeFrustum(k: Intrinsics, width: number, height: number, far: number): THREE.Group {
+  const group = new THREE.Group();
+  const corners = imagePlaneCorners(k, width, height);
+  const origin = new THREE.Vector3();
+  const farCorners = corners.map((corner) => corner.clone().multiplyScalar(far / k.fx));
+  for (let index = 0; index < 4; index += 1) {
+    group.add(line([origin, farCorners[index]], PALETTE.shadow, true, 0.9));
+    group.add(line([corners[index], corners[(index + 1) % 4]], PALETTE.primary));
+  }
+  group.add(line([origin, new THREE.Vector3(0, 0, far)], PALETTE.coral, true, 0.6));
+  const frame = new THREE.Mesh(
+    new THREE.SphereGeometry(k.fx * 0.006, 12, 12),
+    new THREE.MeshBasicMaterial({ color: PALETTE.coral }),
+  );
+  group.add(frame);
+  return group;
+}
+
+/** 像平面四个角点在 OpenCV 相机坐标系中的位置：像素 (0,0) 在左上。 */
+export function imagePlaneCorners(k: Intrinsics, width: number, height: number): THREE.Vector3[] {
+  return [
+    new THREE.Vector3(-k.cx, -k.cy, k.fx),
+    new THREE.Vector3(width - k.cx, -k.cy, k.fx),
+    new THREE.Vector3(width - k.cx, height - k.cy, k.fx),
+    new THREE.Vector3(-k.cx, height - k.cy, k.fx),
+  ];
+}
+
+/** 等效镜头是 3D 教学模型：凸透镜 + 前/后焦点 + 物理感光面 + 视锥；尺寸在显示空间归一化，不承诺物理等比。 */
+export function makeCameraModel(
+  k: Intrinsics,
+  width: number,
+  height: number,
+  far: number,
+  sensorImageTexture?: THREE.Texture | null,
+): THREE.Group {
+  const group = new THREE.Group();
+  group.add(makeFrustum(k, width, height, far));
+  const scale = THREE.MathUtils.clamp(Math.min(width, height) * 0.06, 32, 88);
+
+  // 凸透镜等效模型：透镜中心在 O_c，扁球体表示双凸透镜；不按光学玻璃物理等比绘制。
+  const lensRadius = scale * 0.72;
+  const lens = new THREE.Mesh(
+    new THREE.SphereGeometry(lensRadius, 36, 20),
+    new THREE.MeshStandardMaterial({
+      color: 0xbfe3ff,
+      transparent: true,
+      opacity: 0.30,
+      roughness: 0.16,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    }),
+  );
+  lens.scale.z = 0.12;
+  lens.position.z = 0;
+  const lensRim = new THREE.Mesh(
+    new THREE.TorusGeometry(lensRadius, lensRadius * 0.055, 12, 48),
+    new THREE.MeshStandardMaterial({
+      color: 0x9fd0ff,
+      transparent: true,
+      opacity: 0.68,
+      roughness: 0.22,
+      metalness: 0.04,
+    }),
+  );
+  lensRim.position.z = 0;
+
+  // 等效像平面/前焦点在 far 处；后焦点在透镜后方；感光面更靠后，仅示意 v > f。
+  const focal = Math.max(1, far);
+  const sensorDistance = focal * 1.35;
+  const markerRadius = Math.max(2.2, scale * 0.045);
+  const frontFocus = new THREE.Mesh(
+    new THREE.SphereGeometry(markerRadius, 12, 12),
+    new THREE.MeshBasicMaterial({ color: PALETTE.mint }),
+  );
+  frontFocus.position.z = focal;
+  const backFocus = new THREE.Mesh(
+    new THREE.SphereGeometry(markerRadius, 12, 12),
+    new THREE.MeshBasicMaterial({ color: PALETTE.coral }),
+  );
+  backFocus.position.z = -focal;
+  // 感光面上放“倒像”：与前方等效像平面相比旋转 180°；没有真实/示例图时才退化为浅色膜。
+  const invertedTexture = sensorImageTexture ? sensorImageTexture.clone() : null;
+  if (invertedTexture) {
+    invertedTexture.center.set(0.5, 0.5);
+    invertedTexture.rotation = Math.PI;
+    invertedTexture.needsUpdate = true;
+  }
+  const sensorWidth = scale * 1.45;
+  const sensorHeight = scale * 1.05;
+  const sensor = new THREE.Mesh(
+    new THREE.PlaneGeometry(sensorWidth, sensorHeight),
+    new THREE.MeshBasicMaterial({
+      color: invertedTexture ? 0xffffff : PALETTE.mint,
+      map: invertedTexture,
+      transparent: true,
+      opacity: invertedTexture ? 0.94 : 0.55,
+      side: THREE.DoubleSide,
+    }),
+  );
+  sensor.position.z = -sensorDistance;
+  group.add(line([new THREE.Vector3(0, 0, -focal * 1.2), new THREE.Vector3(0, 0, focal)], PALETTE.coral, true, 0.45));
+  group.add(lens, lensRim, frontFocus, backFocus, sensor);
+  group.userData.equivalentLens = true;
+  group.userData.cameraBody = true;
+  return group;
+}
+
+/** 像平面：像素 (u,v) ↔ (u−cx, v−cy, f)。贴图时图像顶部朝 −y（OpenCV）。 */
+export function makeImagePlane(k: Intrinsics, width: number, height: number, texture: THREE.Texture | null, opacity = 0.7): THREE.Mesh {
+  const material = new THREE.MeshBasicMaterial({
+    color: texture ? 0xffffff : PALETTE.primary,
+    map: texture ?? null,
+    transparent: true,
+    opacity: texture ? opacity : 0.12,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
+  mesh.position.set(width / 2 - k.cx, height / 2 - k.cy, k.fx);
+  mesh.rotation.x = Math.PI;
+  return mesh;
+}
+
+export function boardTextureSizeMm(board: BoardSpec): [number, number, number, number] {
+  const s = board.square_size_mm;
+  if (board.kind === "charuco") return [board.cols * s, board.rows * s, s, s];
+  if (board.kind === "circles") return [(board.cols + 1) * s, (board.rows + 1) * s, 0.5 * s, 0.5 * s];
+  return [(board.cols + 1) * s, (board.rows + 1) * s, s, s];
+}
+
+/** 校正后的俯视贴图贴到板平面：板坐标系原点在第一个角点，贴图四周多出一格边距。 */
+export function makeBoardMesh(board: BoardSpec, texture: THREE.Texture | null): THREE.Mesh {
+  const [width, height, offsetX, offsetY] = boardTextureSizeMm(board);
+  const material = new THREE.MeshStandardMaterial({
+    map: texture ?? null,
+    color: 0xffffff,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
+  mesh.position.set(width / 2 - offsetX, height / 2 - offsetY, 0);
+  mesh.rotation.x = Math.PI;
+  return mesh;
+}
+
+/** 没有真实照片时用的程序化棋盘格。 */
+export function proceduralChecker(board: BoardSpec): THREE.CanvasTexture {
+  const [widthMm, heightMm, offsetX, offsetY] = boardTextureSizeMm(board);
+  const s = board.square_size_mm;
+  const px = 8;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(widthMm * px);
+  canvas.height = Math.round(heightMm * px);
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  if (board.kind === "circles") {
+    context.fillStyle = "#111111";
+    for (let row = 0; row < board.rows; row += 1) {
+      for (let col = 0; col < board.cols; col += 1) {
+        const shift = board.kind === "circles" && row % 2 === 1 && (board as BoardSpec & { asymmetric?: boolean }).asymmetric ? 0.5 * s : 0;
+        context.beginPath();
+        context.arc((offsetX + (col + 0.0) * s + shift) * px, (offsetY + row * s) * px, s * px * 0.28, 0, Math.PI * 2);
+        context.fill();
+      }
+    }
+  } else {
+    context.fillStyle = "#111111";
+    const squaresX = board.kind === "charuco" ? board.cols : board.cols + 1;
+    const squaresY = board.kind === "charuco" ? board.rows : board.rows + 1;
+    const origin = board.kind === "charuco" ? 0 : offsetX - s;
+    for (let row = 0; row < squaresY; row += 1) {
+      for (let col = 0; col < squaresX; col += 1) {
+        if ((row + col) % 2 !== 0) continue;
+        context.fillRect((origin + col * s) * px, (origin + row * s) * px, s * px, s * px);
+      }
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+export function fitCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, points: THREE.Vector3[]): void {
+  const box = new THREE.Box3();
+  for (const point of points) box.expandByPoint(point);
+  if (box.isEmpty()) return;
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3()).length();
+  const distance = (size * 0.9) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const direction = new THREE.Vector3(-1.15, 0.68, 0.82).normalize();
+  camera.position.copy(center.clone().add(direction.multiplyScalar(distance * 0.62)));
+  camera.near = Math.max(1, distance / 100);
+  camera.far = distance * 20;
+  controls.target.copy(center);
+  controls.update();
+  camera.updateProjectionMatrix();
+}
+
+export function disposeObject(root: THREE.Object3D): void {
+  root.traverse((object) => {
+    if (object instanceof CSS2DObject) object.element.remove();
+    const mesh = object as THREE.Mesh;
+    if (mesh.geometry) mesh.geometry.dispose();
+    const material = (mesh as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+    if (Array.isArray(material)) material.forEach((item) => item.dispose());
+    else if (material) {
+      const map = (material as THREE.MeshBasicMaterial).map;
+      if (map) map.dispose();
+      material.dispose();
+    }
+  });
+}

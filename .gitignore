@@ -1,0 +1,31 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+.venv-exp314
+
+# uv local caches / interpreters
+.uv-cache/
+.uv-python/
+.pytest_cache/
+
+# portable runtime data
+calibrate_tool_data/
+logs/
+
+# vendor GenTL producers / local test artifacts
+cti/
+.test-tmp/
+.test-tmp*/
+test-artifacts/
+
+# frontend toolchain caches (web_dist/ 是构建产物，需要提交)
+web/node_modules/
+.npm-cache/
+.playwright-browsers/
