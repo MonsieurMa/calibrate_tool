@@ -163,6 +163,50 @@ export function frameAxes(size: number, labels = false): THREE.Group {
   return group;
 }
 
+const AXIS_LABEL_COLORS = ["#a93232", "#2e7d32", "#1f4e8c"] as const;
+
+/** 坐标系名称 → 规范轴记号；新增坐标系必须显式补表。 */
+export function frameAxisLabels(name: string): [string, string, string?] {
+  if (name.includes("左像素坐标系")) return ["u_L", "v_L"];
+  if (name.includes("右像素坐标系")) return ["u_R", "v_R"];
+  if (name.includes("像素坐标系")) return ["u", "v"];
+  if (name.includes("图像坐标系")) return ["x", "y"];
+  if (name.includes("左相机坐标系")) return ["X_cL", "Y_cL", "Z_cL"];
+  if (name.includes("右相机坐标系")) return ["X_cR", "Y_cR", "Z_cR"];
+  if (name.includes("相机坐标系")) return ["X_c", "Y_c", "Z_c"];
+  if (name.includes("世界坐标系")) return ["X_w", "Y_w", "Z_w"];
+  if (name.includes("标定板坐标系")) return ["X_b", "Y_b", "Z_b"];
+  if (name.includes("平台坐标系")) return ["X_p", "Y_p", "Z_p"];
+  if (name.includes("基座坐标系")) return ["X_B", "Y_B", "Z_B"];
+  if (name.includes("法兰坐标系")) return ["X_F", "Y_F", "Z_F"];
+  if (name.includes("校正坐标系")) return ["X_r", "Y_r", "Z_r"];
+  throw new Error(`3D 坐标系缺少轴标签映射：${name}；请在 frameAxisLabels 显式补表`);
+}
+
+export function frameAxesWithLabels(name: string, size: number, labels = true): THREE.Group {
+  const group = new THREE.Group();
+  const axisNames = frameAxisLabels(name);
+  const axisColors = [0xd9534f, 0x5cb85c, 0x5b9bd5] as const;
+  const axes: [THREE.Vector3, number, string, string][] = [
+    [new THREE.Vector3(1, 0, 0), axisColors[0], axisNames[0], AXIS_LABEL_COLORS[0]],
+    [new THREE.Vector3(0, 1, 0), axisColors[1], axisNames[1], AXIS_LABEL_COLORS[1]],
+    [new THREE.Vector3(0, 0, 1), axisColors[2], axisNames[2] ?? "", AXIS_LABEL_COLORS[2]],
+  ];
+  for (const [direction, color, labelName] of axes) {
+    if (!labelName) continue;
+    axisArrow(group, direction, size, color);
+  }
+  if (labels) {
+    axes.forEach(([direction, _axisColor, labelName, labelColor]) => {
+      if (!labelName) return;
+      const sprite = screenLabel(labelName, labelColor, 0.032);
+      sprite.position.copy(direction.clone().multiplyScalar(size * 1.15));
+      group.add(sprite);
+    });
+  }
+  return group;
+}
+
 /** 像素坐标系只有 u/v；u 对应图像 x 方向，v 对应图像 y 方向，没有 z。 */
 export function pixelAxes(size: number, labels = false): THREE.Group {
   const group = new THREE.Group();
@@ -175,7 +219,8 @@ export function pixelAxes(size: number, labels = false): THREE.Group {
   }
   if (labels) {
     axes.forEach(([direction, _color, name]) => {
-      const label = screenLabel(name, "#3d4451", 0.032);
+      const labelColor = name === "u" ? "#a93232" : "#2e7d32";
+      const label = screenLabel(name, labelColor, 0.032);
       label.position.copy(direction.clone().multiplyScalar(size * 1.15));
       group.add(label);
     });
@@ -195,7 +240,8 @@ export function imageAxes(size: number, labels = false): THREE.Group {
   }
   if (labels) {
     axes.forEach(([direction, _color, name]) => {
-      const label = screenLabel(name, "#3d4451", 0.032);
+      const labelColor = name === "x" ? "#a93232" : "#2e7d32";
+      const label = screenLabel(name, labelColor, 0.032);
       label.position.copy(direction.clone().multiplyScalar(size * 1.15));
       group.add(label);
     });
