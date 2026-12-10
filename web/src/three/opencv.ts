@@ -502,11 +502,6 @@ export function applyViewPreset(
   preset: Exclude<ViewPreset, "fit">,
   opticalAxis?: OpticalAxis,
 ): void {
-  const box = new THREE.Box3();
-  for (const point of points) box.expandByPoint(point);
-  if (box.isEmpty()) return;
-  const center = box.getCenter(new THREE.Vector3());
-  const radius = Math.max(box.getSize(new THREE.Vector3()).length() * 0.5, 1);
   const worldDirections: Partial<Record<Exclude<ViewPreset, "fit">, THREE.Vector3>> = {
     side: new THREE.Vector3(-1, 0, 0),
     "three-quarter": new THREE.Vector3(-1.15, 0.68, 0.82),
@@ -516,19 +511,7 @@ export function applyViewPreset(
     preset === "behind"
       ? (opticalAxis?.direction ?? new THREE.Vector3(0, 0, 1)).clone().multiplyScalar(-1)
       : (worldDirections[preset] as THREE.Vector3).clone();
-  const distance = (radius * 0.9) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  camera.position.copy(center).addScaledVector(direction, distance * 0.62);
-  camera.near = Math.max(1, distance / 100);
-  camera.far = distance * 20;
-  controls.target.copy(center);
-  const previousDamping = controls.enableDamping;
-  controls.enableDamping = false;
-  controls.update();
-  camera.position.copy(center).addScaledVector(direction, distance * 0.62);
-  controls.target.copy(center);
-  controls.update();
-  controls.enableDamping = previousDamping;
-  camera.updateProjectionMatrix();
+  setCameraView(camera, controls, points, direction);
 }
 
 export function disposeObject(root: THREE.Object3D): void {

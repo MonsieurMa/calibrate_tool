@@ -304,7 +304,6 @@ def test_principle_explains_coordinate_frames_for_every_module(live_server) -> N
     except Exception as exc:  # pragma: no cover - 本机无浏览器时跳过
         pytest.skip(f"未安装 Playwright Chromium：{exc}")
     page = browser.new_page(viewport={"width": 1680, "height": 950})
-    page.add_init_script("window.__CALIBRATE_3D_DEBUG__ = true")
     try:
         page.goto(f"http://127.0.0.1:{live_server}/")
         page.get_by_role("button", name="开始使用").click()
@@ -406,6 +405,7 @@ def test_3d_result_labels_render_without_hiding(live_server) -> None:
     except Exception as exc:  # pragma: no cover - 本机无浏览器时跳过
         pytest.skip(f"未安装 Playwright Chromium：{exc}")
     page = browser.new_page(viewport={"width": 1680, "height": 950})
+    page.add_init_script("window.__CALIBRATE_3D_DEBUG__ = true")
     try:
         page.goto(f"http://127.0.0.1:{live_server}/")
         page.get_by_role("button", name="开始使用").click()
@@ -539,6 +539,17 @@ def test_3d_scene_has_view_reset_and_presets(live_server) -> None:
             positions.append(page.evaluate("window.__CALIBRATE_3D_VIEW__.position"))
         for left, right in zip(positions, positions[1:], strict=False):
             assert sum(abs(a - b) for a, b in zip(left, right)) > 5
+        page.get_by_test_id("scene3d-reset-view").click()
+        page.wait_for_function("window.__CALIBRATE_3D_VIEW__?.position?.length === 3", timeout=30_000)
+        fit_position = page.evaluate("window.__CALIBRATE_3D_VIEW__.position")
+        page.get_by_test_id("scene3d-view-three-quarter").click()
+        page.wait_for_function("window.__CALIBRATE_3D_VIEW__?.position?.length === 3", timeout=30_000)
+        three_quarter_position = page.evaluate("window.__CALIBRATE_3D_VIEW__.position")
+        fit_radius = sum(abs(a - b) for a, b in zip(fit_position, initial["target"]))
+        preset_radius = sum(abs(a - b) for a, b in zip(three_quarter_position, initial["target"]))
+        assert preset_radius == pytest.approx(fit_radius, rel=0.01), (
+            f"3/4 预设距离应与 fit 相同：fit={fit_radius}，preset={preset_radius}"
+        )
     finally:
         browser.close()
         playwright.stop()
