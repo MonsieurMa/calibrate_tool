@@ -5,6 +5,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { PALETTE, disposeObject } from "./opencv";
 import type { SceneDebugInfo, SceneSetup } from "./scenes";
+import type { ViewPreset } from "./opencv";
 
 const props = defineProps<{ setup: SceneSetup | null }>();
 const container = ref<HTMLElement | null>(null);
@@ -15,6 +16,8 @@ let camera: THREE.PerspectiveCamera | null = null;
 let controls: OrbitControls | null = null;
 let scene: THREE.Scene | null = null;
 let cleanup: (() => void) | null = null;
+let viewFrame: ((camera: THREE.PerspectiveCamera, controls: OrbitControls, preset?: ViewPreset) => void) | null = null;
+let fittedModule: string | null = null;
 let frame = 0;
 let resizeObserver: ResizeObserver | null = null;
 
@@ -43,6 +46,7 @@ declare global {
     __CALIBRATE_3D_LABELS__?: LabelDebugBox[];
     __CALIBRATE_3D_DEBUG__?: boolean;
     __CALIBRATE_3D_SCENE__?: SceneDebugInfo | null;
+    __CALIBRATE_3D_VIEW__?: { position: number[]; target: number[] };
   }
 }
 
@@ -90,6 +94,7 @@ function apply(): void {
   if (!scene || !camera || !controls || !labelRenderer) return;
   window.__CALIBRATE_3D_LABELS__ = [];
   window.__CALIBRATE_3D_SCENE__ = null;
+  viewFrame = null;
   labelRenderer.domElement.replaceChildren();
   if (cleanup) {
     cleanup();
@@ -104,11 +109,33 @@ function apply(): void {
   error.value = "";
   if (!props.setup) return;
   try {
-    cleanup = props.setup({ scene, camera, controls });
+    const result = props.setup({ scene, camera, controls });
+    cleanup = result.dispose;
+    viewFrame = result.frame ?? null;
     window.__CALIBRATE_3D_SCENE__ = scene.userData.explainerScene ?? null;
+    const module = scene.userData.explainerScene?.module ?? null;
+    if (fittedModule !== module) {
+      viewFrame?.(camera, controls, "fit");
+      fittedModule = module;
+    }
+    setViewDebug();
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err);
   }
+}
+
+function setViewDebug(): void {
+  if (!camera || !controls) return;
+  window.__CALIBRATE_3D_VIEW__ = {
+    position: camera.position.toArray(),
+    target: controls.target.toArray(),
+  };
+}
+
+function applyPreset(preset: ViewPreset): void {
+  if (!camera || !controls || !viewFrame) return;
+  viewFrame(camera, controls, preset);
+  setViewDebug();
 }
 
 function resize(): void {
@@ -166,6 +193,7 @@ onMounted(() => {
       if (window.__CALIBRATE_3D_DEBUG__ === true) {
         window.__CALIBRATE_3D_LABELS__ = collectLabels(labelRenderer.domElement, renderer.domElement);
       }
+      if (window.__CALIBRATE_3D_DEBUG__ === true) setViewDebug();
     }
   };
   animate();
@@ -173,6 +201,8 @@ onMounted(() => {
 });
 
 watch(() => props.setup, apply);
+
+defineExpose({ applyPreset });
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(frame);

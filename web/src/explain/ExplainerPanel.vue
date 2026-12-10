@@ -8,6 +8,7 @@ import FramesDiagram from "../components/FramesDiagram.vue";
 import { useSessionStore } from "../stores/session";
 import { useWorkspaceStore } from "../stores/workspace";
 import Scene3D from "../three/Scene3D.vue";
+import type { ViewPreset } from "../three/opencv";
 import { intrinsicsFromMatrix, proceduralChecker, type BoardSpec, type Pose } from "../three/opencv";
 import { DEFAULT_SCENE_LAYERS, handEyeScene, monoScene, ninePointScene, stereoScene, type SceneLayerState, type SceneSetup } from "../three/scenes";
 import ProcessView from "./ProcessView.vue";
@@ -33,6 +34,7 @@ const TABS = [
 const tab = ref("principle");
 const mode = ref<"demo" | "result">("demo");
 const viewIndex = ref(0);
+const scene3dRef = ref<InstanceType<typeof Scene3D> | null>(null);
 const demoFx = ref(1216);
 const demoK1 = ref(-0.25);
 const demoTiltX = ref(22);
@@ -201,6 +203,10 @@ function demoPose(): Pose {
   const angle = Math.acos(Math.min(1, Math.max(-1, (trace - 1) / 2)));
   const axis = angle > 1e-9 ? [(r[2][1] - r[1][2]) / (2 * Math.sin(angle)), (r[0][2] - r[2][0]) / (2 * Math.sin(angle)), (r[1][0] - r[0][1]) / (2 * Math.sin(angle))] : [0, 0, 1];
   return { rvec: axis.map((item) => item * angle), tvec: [-90, -60, 330] };
+}
+
+function applyScenePreset(preset: ViewPreset): void {
+  scene3dRef.value?.applyPreset(preset);
 }
 
 const sceneSetup = computed<SceneSetup | null>(() => {
@@ -432,12 +438,19 @@ const resultCount = computed(() => {
         <span v-if="groundTruth" class="neu-badge is-success">示例数据：虚线为真值位姿</span>
       </div>
       <div class="explainer__scene">
-        <Scene3D :setup="sceneSetup" />
+        <Scene3D ref="scene3dRef" :setup="sceneSetup" />
       </div>
       <p v-if="props.module === 'mono'" class="explainer__transform-legend" data-testid="transform-legend">
         橙色箭头：外参 [R|t]（O_w/O_b → O_c）；紫色箭头：内参 K（O_c → O-xy）；灰色虚线：主点相对像素原点的偏移。
       </p>
       <div class="explainer__scene-controls">
+        <div class="explainer__view-controls">
+          <NeuButton size="sm" data-testid="scene3d-reset-view" @click="applyScenePreset('fit')">重置</NeuButton>
+          <NeuButton size="sm" data-testid="scene3d-view-side" @click="applyScenePreset('side')">侧视</NeuButton>
+          <NeuButton size="sm" data-testid="scene3d-view-three-quarter" @click="applyScenePreset('three-quarter')">3/4</NeuButton>
+          <NeuButton size="sm" data-testid="scene3d-view-top" @click="applyScenePreset('top')">俯视</NeuButton>
+          <NeuButton size="sm" data-testid="scene3d-view-behind" @click="applyScenePreset('behind')">相机背后</NeuButton>
+        </div>
         <div class="explainer__layers" data-testid="scene-layers">
           <NeuToggle
             v-for="control in LAYER_CONTROLS"
@@ -546,6 +559,12 @@ const resultCount = computed(() => {
   padding: 10px 12px;
   border-radius: 8px;
   box-shadow: var(--shadow-inset-soft);
+}
+
+.explainer__view-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-8);
 }
 
 .explainer__layers {

@@ -438,6 +438,7 @@ def test_3d_result_labels_render_without_hiding(live_server) -> None:
     except Exception as exc:  # pragma: no cover - 本机无浏览器时跳过
         pytest.skip(f"未安装 Playwright Chromium：{exc}")
     page = browser.new_page(viewport={"width": 1680, "height": 950})
+    page.add_init_script("window.__CALIBRATE_3D_DEBUG__ = true")
     try:
         page.add_init_script("window.__CALIBRATE_3D_DEBUG__ = true")
         page.goto(f"http://127.0.0.1:{live_server}/")
@@ -471,6 +472,164 @@ def test_3d_result_labels_render_without_hiding(live_server) -> None:
             style["color"] in ("rgb(154, 164, 181)", "rgb(78, 205, 196)") for style in label_styles
         ), "普通 3D 标签应使用浅灰，真值可用薄荷绿"
         assert all(style["visibility"] != "hidden" for style in label_styles), "3D 标签不应隐藏"
+    finally:
+        browser.close()
+        playwright.stop()
+
+
+def test_3d_scene_preserves_view_across_rebuilds(live_server) -> None:
+    """同一模块内重建场景时保留用户视角，切换模块时才重新拟合。"""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    try:
+        playwright = playwright_api.sync_playwright().start()
+        browser = playwright.chromium.launch()
+    except Exception as exc:  # pragma: no cover - 本机无浏览器时跳过
+        pytest.skip(f"未安装 Playwright Chromium：{exc}")
+    page = browser.new_page(viewport={"width": 1680, "height": 950})
+    try:
+        page.goto(f"http://127.0.0.1:{live_server}/")
+        page.get_by_role("button", name="开始使用").click()
+        page.get_by_test_id("scene3d").wait_for()
+        page.wait_for_function("window.__CALIBRATE_3D_VIEW__?.position?.length === 3", timeout=30_000)
+        initial = page.evaluate("window.__CALIBRATE_3D_VIEW__")
+
+        page.get_by_role("switch", name="等效镜头").click()
+        page.wait_for_function("window.__CALIBRATE_3D_SCENE__?.hasCameraBody === false", timeout=30_000)
+        rebuilt = page.evaluate("window.__CALIBRATE_3D_VIEW__")
+        assert rebuilt["position"] == pytest.approx(initial["position"], abs=1e-6)
+        assert rebuilt["target"] == pytest.approx(initial["target"], abs=1e-6)
+
+        page.get_by_role("switch", name="等效镜头").click()
+        page.wait_for_function("window.__CALIBRATE_3D_SCENE__?.hasCameraBody === true", timeout=30_000)
+        restored = page.evaluate("window.__CALIBRATE_3D_VIEW__")
+        assert restored["position"] == pytest.approx(initial["position"], abs=1e-6)
+    finally:
+        browser.close()
+        playwright.stop()
+
+
+def test_3d_scene_has_view_reset_and_presets(live_server) -> None:
+    """重置视角回到拟合位；四个预设按钮可以改变相机方向。"""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    try:
+        playwright = playwright_api.sync_playwright().start()
+        browser = playwright.chromium.launch()
+    except Exception as exc:  # pragma: no cover - 本机无浏览器时跳过
+        pytest.skip(f"未安装 Playwright Chromium：{exc}")
+    page = browser.new_page(viewport={"width": 1680, "height": 950})
+    page.add_init_script("window.__CALIBRATE_3D_DEBUG__ = true")
+    try:
+        page.goto(f"http://127.0.0.1:{live_server}/")
+        page.get_by_role("button", name="开始使用").click()
+        page.get_by_test_id("scene3d").wait_for()
+        page.get_by_role("tab", name="手眼标定").click()
+        page.wait_for_function("window.__CALIBRATE_3D_SCENE__?.module === 'hand_eye'", timeout=30_000)
+        page.wait_for_function("window.__CALIBRATE_3D_VIEW__?.position?.length === 3", timeout=30_000)
+        initial = page.evaluate("window.__CALIBRATE_3D_VIEW__")
+
+        canvas = page.get_by_test_id("scene3d").locator("canvas")
+        box = canvas.bounding_box()
+        assert box is not None
+        center_x = box["x"] + box["width"] / 2
+        center_y = box["y"] + box["height"] / 2
+        page.mouse.move(center_x, center_y)
+        page.mouse.down()
+        page.mouse.move(center_x + 180, center_y + 70, steps=6)
+        page.mouse.up()
+        moved = page.evaluate("window.__CALIBRATE_3D_VIEW__")
+        position_delta = sum(abs(a - b) for a, b in zip(moved["position"], initial["position"]))
+        assert position_delta > 5, "拖动后相机位置应发生变化"
+
+        page.get_by_test_id("scene3d-reset-view").click()
+        page.wait_for_function(
+            """(initial) => {
+                const view = window.__CALIBRATE_3D_VIEW__;
+                const position = Math.hypot(
+                    view.position[0] - initial.position[0],
+                    view.position[1] - initial.position[1],
+                    view.position[2] - initial.position[2],
+                );
+                const target = Math.hypot(
+                    view.target[0] - initial.target[0],
+                    view.target[1] - initial.target[1],
+                    view.target[2] - initial.target[2],
+                );
+                return position < 1e-6 && target < 1e-6;
+            }""",
+            arg=initial,
+            timeout=30_000,
+        )
+
+        directions = [
+            ("scene3d-view-side", "side"),
+            ("scene3d-view-three-quarter", "three-quarter"),
+            ("scene3d-view-top", "top"),
+            ("scene3d-view-behind", "behind"),
+        ]
+        positions = []
+        for test_id, _name in directions:
+            page.get_by_test_id(test_id).click()
+            page.wait_for_timeout(150)
+            positions.append(page.evaluate("window.__CALIBRATE_3D_VIEW__.position"))
+        for left, right in zip(positions, positions[1:], strict=False):
+            assert sum(abs(a - b) for a, b in zip(left, right)) > 5
+        page.get_by_test_id("scene3d-reset-view").click()
+        page.wait_for_function("window.__CALIBRATE_3D_VIEW__?.position?.length === 3", timeout=30_000)
+        fit_position = page.evaluate("window.__CALIBRATE_3D_VIEW__.position")
+        page.get_by_test_id("scene3d-view-three-quarter").click()
+        page.wait_for_function("window.__CALIBRATE_3D_VIEW__?.position?.length === 3", timeout=30_000)
+        three_quarter_position = page.evaluate("window.__CALIBRATE_3D_VIEW__.position")
+        fit_radius = sum(abs(a - b) for a, b in zip(fit_position, initial["target"]))
+        preset_radius = sum(abs(a - b) for a, b in zip(three_quarter_position, initial["target"]))
+        assert preset_radius == pytest.approx(fit_radius, rel=0.01), (
+            f"3/4 预设距离应与 fit 相同：fit={fit_radius}，preset={preset_radius}"
+        )
+    finally:
+        browser.close()
+        playwright.stop()
+
+
+def test_3d_camera_behind_preset_uses_scene_optical_axis(live_server) -> None:
+    """“相机背后”必须以场景自身光轴为准：观察者位于光轴负方向。"""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    try:
+        playwright = playwright_api.sync_playwright().start()
+        browser = playwright.chromium.launch()
+    except Exception as exc:  # pragma: no cover - 本机无浏览器时跳过
+        pytest.skip(f"未安装 Playwright Chromium：{exc}")
+    page = browser.new_page(viewport={"width": 1680, "height": 950})
+    try:
+        page.goto(f"http://127.0.0.1:{live_server}/")
+        page.get_by_role("button", name="开始使用").click()
+        page.get_by_test_id("scene3d").wait_for()
+
+        tabs = {
+            "mono": "张氏标定",
+            "nine_point": "九点标定",
+            "stereo": "双目标定",
+            "hand_eye": "手眼标定",
+        }
+        for module, tab in tabs.items():
+            page.get_by_role("tab", name=tab).click()
+            page.wait_for_function(
+                "(state) => window.__CALIBRATE_3D_SCENE__?.module === state.module "
+                "&& !!window.__CALIBRATE_3D_SCENE__?.opticalAxis",
+                arg={"module": module},
+                timeout=30_000,
+            )
+            info = page.evaluate("window.__CALIBRATE_3D_SCENE__")
+            page.get_by_test_id("scene3d-view-behind").click()
+            page.wait_for_function("window.__CALIBRATE_3D_VIEW__?.position?.length === 3", timeout=30_000)
+            view = page.evaluate("window.__CALIBRATE_3D_VIEW__")
+            origin = info["opticalAxis"]["origin"]
+            direction = info["opticalAxis"]["direction"]
+            delta = [
+                view["position"][0] - origin["x"],
+                view["position"][1] - origin["y"],
+                view["position"][2] - origin["z"],
+            ]
+            dot = delta[0] * direction["x"] + delta[1] * direction["y"] + delta[2] * direction["z"]
+            assert dot < 0, f"{module} 相机背后预设应位于光轴负方向：dot={dot}"
     finally:
         browser.close()
         playwright.stop()

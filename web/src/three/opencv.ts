@@ -453,20 +453,67 @@ export function proceduralChecker(board: BoardSpec): THREE.CanvasTexture {
   return texture;
 }
 
-export function fitCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, points: THREE.Vector3[]): void {
+export interface OpticalAxis {
+  origin: THREE.Vector3;
+  direction: THREE.Vector3;
+}
+
+function setCameraView(
+  camera: THREE.PerspectiveCamera,
+  controls: OrbitControls,
+  points: THREE.Vector3[],
+  direction: THREE.Vector3,
+): void {
   const box = new THREE.Box3();
   for (const point of points) box.expandByPoint(point);
   if (box.isEmpty()) return;
   const center = box.getCenter(new THREE.Vector3());
   const size = box.getSize(new THREE.Vector3()).length();
   const distance = (size * 0.9) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  const direction = new THREE.Vector3(-1.15, 0.68, 0.82).normalize();
-  camera.position.copy(center.clone().add(direction.multiplyScalar(distance * 0.62)));
+  const normalizedDirection = direction.clone().normalize();
+  camera.position.copy(center.clone().addScaledVector(normalizedDirection, distance * 0.62));
   camera.near = Math.max(1, distance / 100);
   camera.far = distance * 20;
   controls.target.copy(center);
+  // 先用公开 API 关闭阻尼并 update 一次，冲掉拖动残余；再放置新视角并 update，避免旧惯性覆盖拟合结果。
+  const previousDamping = controls.enableDamping;
+  controls.enableDamping = false;
   controls.update();
+  camera.position.copy(center.clone().addScaledVector(normalizedDirection, distance * 0.62));
+  controls.target.copy(center);
+  controls.update();
+  controls.enableDamping = previousDamping;
   camera.updateProjectionMatrix();
+}
+
+export type ViewPreset = "fit" | "side" | "three-quarter" | "top" | "behind";
+
+export function fitCamera(camera: THREE.PerspectiveCamera, controls: OrbitControls, points: THREE.Vector3[]): void {
+  setCameraView(camera, controls, points, new THREE.Vector3(-1.15, 0.68, 0.82));
+}
+
+/**
+ * 视角预设：
+ * - side/top/three-quarter 是相对世界系的观察方向；
+ * - behind 是沿给定相机光轴的负方向后退，观察者始终位于相机背面。
+ */
+export function applyViewPreset(
+  camera: THREE.PerspectiveCamera,
+  controls: OrbitControls,
+  points: THREE.Vector3[],
+  preset: Exclude<ViewPreset, "fit">,
+  opticalAxis?: OpticalAxis,
+): void {
+  const worldDirections: Partial<Record<Exclude<ViewPreset, "fit">, THREE.Vector3>> = {
+    side: new THREE.Vector3(-1, 0, 0),
+    "three-quarter": new THREE.Vector3(-1.15, 0.68, 0.82),
+    top: new THREE.Vector3(0, 1, 0.001),
+  };
+  const direction =
+    preset === "behind"
+      ? (opticalAxis?.direction ?? new THREE.Vector3(0, 0, 1)).clone().multiplyScalar(-1)
+      : (worldDirections[preset] as THREE.Vector3).clone();
+  setCameraView(camera, controls, points, direction);
 }
 
 export function disposeObject(root: THREE.Object3D): void {

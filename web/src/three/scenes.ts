@@ -3,6 +3,7 @@ import type { CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
   PALETTE,
+  applyViewPreset,
   type BoardSpec,
   type Intrinsics,
   type Pose,
@@ -25,6 +26,8 @@ import {
   scaleIntrinsics,
   screenLabel,
   transformArrow,
+  type OpticalAxis,
+  type ViewPreset,
 } from "./opencv";
 
 export interface SceneContext {
@@ -33,7 +36,12 @@ export interface SceneContext {
   controls: OrbitControls;
 }
 
-export type SceneSetup = (ctx: SceneContext) => () => void;
+export interface SceneSetupResult {
+  dispose: () => void;
+  frame?: (camera: THREE.PerspectiveCamera, controls: OrbitControls, preset?: ViewPreset) => void;
+}
+
+export type SceneSetup = (ctx: SceneContext) => SceneSetupResult;
 
 export interface SceneLayerState {
   cameras: boolean;
@@ -65,6 +73,7 @@ export interface SceneDebugInfo {
   module: "mono" | "nine_point" | "stereo" | "hand_eye";
   frameNames: string[];
   hasCameraBody: boolean;
+  opticalAxis?: OpticalAxis;
   pointTrace: { from: string; to: string; point: [number, number, number] } | null;
   projectionRays?: { board: [number, number, number]; image: [number, number, number]; pixel: [number, number] }[];
 }
@@ -321,20 +330,23 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
       root.add(marker, marker2, line([boardPoint, pixelPoint], PALETTE.coral, false, 0.9), line([pixelPoint, new THREE.Vector3(0, 0, 0)], PALETTE.mint, true, 0.8));
       pointTrace = { from: "板点", to: "像素点", point: params.tracePoint };
     }
-    fitCamera(
-      camera,
-      controls,
-      worldPoints(root, [...local, new THREE.Vector3(0, 0, 0), ...imagePlaneCorners(display, display.width, display.height)]),
-    );
     setSceneInfo(scene, {
       module: "mono",
       frameNames: ["相机坐标系", "世界坐标系", "标定板坐标系", "图像坐标系", "像素坐标系"],
       hasCameraBody: layers.cameras,
+      opticalAxis: { origin: new THREE.Vector3(), direction: new THREE.Vector3(0, 0, -1) },
       pointTrace,
       projectionRays,
     });
-    return () => {
+    const fitPoints = worldPoints(root, [...local, new THREE.Vector3(0, 0, 0), ...imagePlaneCorners(display, display.width, display.height)]);
+    return {
+      dispose: () => {
       scene.remove(root);
+      },
+      frame: (camera, controls, preset = "fit") => {
+        if (preset === "fit") fitCamera(camera, controls, fitPoints);
+        else applyViewPreset(camera, controls, fitPoints, preset, { origin: new THREE.Vector3(), direction: new THREE.Vector3(0, 0, -1) });
+      },
     };
   };
 }
@@ -454,7 +466,6 @@ export function ninePointScene(params: NineSceneParams): SceneSetup {
       const geometry = new THREE.BufferGeometry().setFromPoints(segments);
       group.add(new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color: PALETTE.mint, transparent: true, opacity: 0.6 })));
     }
-    fitCamera(camera, controls, [new THREE.Vector3(planeX, planeY, 0), new THREE.Vector3(platformX, platformY, 0), new THREE.Vector3(planeX + planeW, planeY + planeH, 0), new THREE.Vector3(platformX + platformSize / 2, platformY, platformSize / 2)]);
     let pointTrace: SceneDebugInfo["pointTrace"] = null;
     if (params.tracePixel && params.homography) {
       const image = toImage(params.tracePixel[0], params.tracePixel[1]);
@@ -468,9 +479,31 @@ export function ninePointScene(params: NineSceneParams): SceneSetup {
       group.add(marker, line([image, platformPoint], PALETTE.coral, false, 0.9));
       pointTrace = { from: "像素点", to: "平台点", point: [mappedX, mappedY, 0] };
     }
-    setSceneInfo(scene, { module: "nine_point", frameNames: ["相机坐标系", "像素坐标系", "平台坐标系"], hasCameraBody: layers.cameras, pointTrace });
-    return () => {
+    const opticalAxis: OpticalAxis = {
+      origin: cameraPivot.position.clone(),
+      direction: new THREE.Vector3(0, 0, 1),
+    };
+    setSceneInfo(scene, {
+      module: "nine_point",
+      frameNames: ["相机坐标系", "像素坐标系", "平台坐标系"],
+      hasCameraBody: layers.cameras,
+      opticalAxis,
+      pointTrace,
+    });
+    const fitPoints = [
+      new THREE.Vector3(planeX, planeY, 0),
+      new THREE.Vector3(platformX, platformY, 0),
+      new THREE.Vector3(planeX + planeW, planeY + planeH, 0),
+      new THREE.Vector3(platformX + platformSize / 2, platformY, platformSize / 2),
+    ];
+    return {
+      dispose: () => {
       scene.remove(group);
+      },
+      frame: (camera, controls, preset = "fit") => {
+        if (preset === "fit") fitCamera(camera, controls, fitPoints);
+        else applyViewPreset(camera, controls, fitPoints, preset, opticalAxis);
+      },
     };
   };
 }
@@ -647,19 +680,22 @@ export function stereoScene(params: StereoSceneParams): SceneSetup {
       module: "stereo",
       frameNames: ["左相机坐标系", "右相机坐标系", "左像素坐标系", "右像素坐标系", "标定板坐标系", "校正坐标系"],
       hasCameraBody: layers.cameras,
+      opticalAxis: { origin: new THREE.Vector3(), direction: new THREE.Vector3(0, 0, -1) },
       pointTrace,
       projectionRays,
     });
     const leftImageCorners = imagePlaneCorners(leftDisplay, leftDisplay.width, leftDisplay.height);
     const rightImageCorners = imagePlaneCorners(rightDisplay, rightDisplay.width, rightDisplay.height)
       .map((corner) => corner.clone().applyMatrix4(rightMatrix));
-    fitCamera(
-      camera,
-      controls,
-      worldPoints(root, [...local, new THREE.Vector3(), rightPosition, ...leftImageCorners, ...rightImageCorners]),
-    );
-    return () => {
+    const fitPoints = worldPoints(root, [...local, new THREE.Vector3(), rightPosition, ...leftImageCorners, ...rightImageCorners]);
+    return {
+      dispose: () => {
       scene.remove(root);
+      },
+      frame: (camera, controls, preset = "fit") => {
+        if (preset === "fit") fitCamera(camera, controls, fitPoints);
+        else applyViewPreset(camera, controls, fitPoints, preset, { origin: new THREE.Vector3(), direction: new THREE.Vector3(0, 0, -1) });
+      },
     };
   };
 }
@@ -702,6 +738,7 @@ export function handEyeScene(params: HandEyeSceneParams): SceneSetup {
       0, 0, 0, 1,
     );
     const points: THREE.Vector3[] = [new THREE.Vector3()];
+    let selectedCameraMatrix: THREE.Matrix4 | null = null;
     params.robotPoses.forEach((robot, index) => {
       const fMatrix = new THREE.Matrix4().set(
         robot.rotation[0][0], robot.rotation[0][1], robot.rotation[0][2], robot.translation[0],
@@ -714,6 +751,7 @@ export function handEyeScene(params: HandEyeSceneParams): SceneSetup {
       if (flangeFrame) flange.add(flangeFrame);
       group.add(flange);
       const cameraMatrix = params.handEyeType === "eye_in_hand" ? fMatrix.clone().multiply(xMatrix) : xMatrix.clone();
+      if (index === (params.selectedPose ?? 0)) selectedCameraMatrix = cameraMatrix;
       const cameraPivot = pivot(cameraMatrix);
       const cv = opencvGroup();
       const cameraFrame = coordinateFrame("相机坐标系", 30, layers);
@@ -773,15 +811,27 @@ export function handEyeScene(params: HandEyeSceneParams): SceneSetup {
       group.add(line([cameraPoint, basePoint], PALETTE.coral, false, 0.9), new THREE.Mesh(new THREE.SphereGeometry(8, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral })).translateX(basePoint.x).translateY(basePoint.y).translateZ(basePoint.z));
       pointTrace = { from: "相机点", to: "基座点", point: params.tracePoint };
     }
+    const opticalAxis: OpticalAxis | undefined = selectedCameraMatrix
+      ? {
+          origin: new THREE.Vector3().setFromMatrixPosition(selectedCameraMatrix),
+          direction: new THREE.Vector3(0, 0, -1).transformDirection(selectedCameraMatrix),
+        }
+      : undefined;
     setSceneInfo(scene, {
       module: "hand_eye",
       frameNames: ["基座坐标系", "法兰坐标系", "相机坐标系", "标定板坐标系", "像素坐标系"],
       hasCameraBody: layers.cameras,
+      opticalAxis,
       pointTrace,
     });
-    fitCamera(camera, controls, points);
-    return () => {
+    return {
+      dispose: () => {
       scene.remove(group);
+      },
+      frame: (camera, controls, preset = "fit") => {
+        if (preset === "fit") fitCamera(camera, controls, points);
+        else applyViewPreset(camera, controls, points, preset, opticalAxis);
+      },
     };
   };
 }
