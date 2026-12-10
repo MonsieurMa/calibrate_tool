@@ -483,7 +483,7 @@ const resultCount = computed(() => {
             不用下标，原点在主点 (cx, cy)；像素坐标系 O-uv 原点在左上。外参 [R|t]：P_c = R P_w + t（世界 → 相机）；内参 K：s[u,v,1]^T =
             K P_c（相机 → 图像/像素）。所有坐标系都是右手系；旋转向量（rvec）按右手定则。相机 Z
             轴（光轴）与图像平面的交点是主点，不是像素左上角；因此 Z 轴不穿过像素坐标系原点。除像素外长度单位均为 mm。3D
-            为了显示把 OpenCV 相机系映射成 y 朝上、z 朝观察者，各坐标系保持同一套轴色：红 = x、绿 = y、蓝 = z，轴端标签跟随各自坐标系。
+            为了显示把 OpenCV 相机系映射成 y 朝上、z 朝观察者，各坐标系保持同一套轴色：红 = x、绿 = y、蓝 = z，轴端标签用规范记号（如 X_c / Y_c / Z_c、u / v）并与轴同色。
           </p>
           <FramesDiagram :variant="frameVariant" />
           <CameraOpticsDiagram v-if="props.module === 'mono'" />

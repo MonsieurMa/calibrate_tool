@@ -11,6 +11,7 @@ import {
   displayIntrinsics,
   fitCamera,
   frameAxes,
+  frameAxesWithLabels,
   imageAxes,
   imagePlaneCorners,
   intrinsicsFromMatrix,
@@ -118,7 +119,7 @@ function coordinateFrame(name: string, size: number, layers: SceneLayerState): T
     ? pixelAxes(size, layers.labels)
     : name.includes("图像坐标系")
       ? imageAxes(size, layers.labels)
-      : frameAxes(size, layers.labels);
+      : frameAxesWithLabels(name, size, layers.labels);
   frame.userData.frameName = name;
   return frame;
 }

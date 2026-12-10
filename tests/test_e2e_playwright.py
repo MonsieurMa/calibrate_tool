@@ -337,6 +337,7 @@ def test_principle_explains_coordinate_frames_for_every_module(live_server) -> N
     except Exception as exc:  # pragma: no cover - 本机无浏览器时跳过
         pytest.skip(f"未安装 Playwright Chromium：{exc}")
     page = browser.new_page(viewport={"width": 1680, "height": 950})
+    page.add_init_script("window.__CALIBRATE_3D_DEBUG__ = true")
     try:
         page.goto(f"http://127.0.0.1:{live_server}/")
         page.get_by_role("button", name="开始使用").click()
@@ -378,6 +379,7 @@ def test_principle_shows_coordinate_system_diagram_per_module(live_server) -> No
     except Exception as exc:  # pragma: no cover - 本机无浏览器时跳过
         pytest.skip(f"未安装 Playwright Chromium：{exc}")
     page = browser.new_page(viewport={"width": 1680, "height": 950})
+    page.add_init_script("window.__CALIBRATE_3D_DEBUG__ = true")
     try:
         page.goto(f"http://127.0.0.1:{live_server}/")
         page.get_by_role("button", name="开始使用").click()
@@ -440,7 +442,6 @@ def test_3d_result_labels_render_without_hiding(live_server) -> None:
     page = browser.new_page(viewport={"width": 1680, "height": 950})
     page.add_init_script("window.__CALIBRATE_3D_DEBUG__ = true")
     try:
-        page.add_init_script("window.__CALIBRATE_3D_DEBUG__ = true")
         page.goto(f"http://127.0.0.1:{live_server}/")
         page.get_by_role("button", name="开始使用").click()
         page.get_by_test_id("load-sample").wait_for()
@@ -460,6 +461,7 @@ def test_3d_result_labels_render_without_hiding(live_server) -> None:
             assert box["width"] > 0 and box["height"] > 0, f"第 {index} 个标签尺寸无效"
         label_styles = page.evaluate(
             """Array.from(document.querySelectorAll('[data-label-text] > span')).map((item) => ({
+                text: item.parentElement?.dataset.labelText,
                 fontSize: Number.parseFloat(getComputedStyle(item).fontSize),
                 color: getComputedStyle(item).color,
                 opacity: Number.parseFloat(getComputedStyle(item).opacity),
@@ -469,9 +471,30 @@ def test_3d_result_labels_render_without_hiding(live_server) -> None:
         assert label_styles
         assert all(12 <= style["fontSize"] <= 15 for style in label_styles), "3D 标签字号应适中可读"
         assert all(
-            style["color"] in ("rgb(154, 164, 181)", "rgb(78, 205, 196)") for style in label_styles
-        ), "普通 3D 标签应使用浅灰，真值可用薄荷绿"
+            style["color"]
+            in (
+                "rgb(154, 164, 181)",
+                "rgb(78, 205, 196)",
+                "rgb(169, 50, 50)",
+                "rgb(46, 125, 50)",
+                "rgb(31, 78, 140)",
+            )
+            for style in label_styles
+        ), "普通 3D 标签应使用浅灰；真值和红/绿/蓝轴标签使用对应颜色"
         assert all(style["visibility"] != "hidden" for style in label_styles), "3D 标签不应隐藏"
+        styles_by_text = {style["text"]: style for style in label_styles}
+        expected_axis_labels = {
+            "X_c": "rgb(169, 50, 50)",
+            "Y_c": "rgb(46, 125, 50)",
+            "Z_c": "rgb(31, 78, 140)",
+            "x": "rgb(169, 50, 50)",
+            "y": "rgb(46, 125, 50)",
+            "u": "rgb(169, 50, 50)",
+            "v": "rgb(46, 125, 50)",
+        }
+        for text, color in expected_axis_labels.items():
+            assert text in styles_by_text, f"缺少坐标系轴标签：{text}"
+            assert styles_by_text[text]["color"] == color, f"{text} 标签颜色应为 {color}，实际 {styles_by_text[text]['color']}"
     finally:
         browser.close()
         playwright.stop()
@@ -666,6 +689,21 @@ def test_3d_scene_has_complete_frames_camera_layers_and_trace(live_server) -> No
             )
             info = page.evaluate("window.__CALIBRATE_3D_SCENE__")
             assert info["hasCameraBody"], f"{module} 必须显示等效镜头"
+            if module == "stereo":
+                stereo_texts = page.evaluate(
+                    """Array.from(document.querySelectorAll('[data-label-text]'))
+                        .map((item) => item.dataset.labelText)"""
+                )
+                assert "X_cL" in stereo_texts, "双目 3D 缺少左相机轴标签 X_cL"
+                assert "X_cR" in stereo_texts, "双目 3D 缺少右相机轴标签 X_cR"
+            if module == "hand_eye":
+                hand_eye_texts = page.evaluate(
+                    """Array.from(document.querySelectorAll('[data-label-text]'))
+                        .map((item) => item.dataset.labelText)"""
+                )
+                assert "X_B" in hand_eye_texts, "手眼 3D 缺少基座轴标签 X_B"
+                assert "X_F" in hand_eye_texts, "手眼 3D 缺少法兰轴标签 X_F"
+                assert "X_b" in hand_eye_texts, "手眼 3D 缺少标定板轴标签 X_b"
 
         page.get_by_role("switch", name="等效镜头").click()
         page.wait_for_function("window.__CALIBRATE_3D_SCENE__?.hasCameraBody === false")
