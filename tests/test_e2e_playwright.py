@@ -222,6 +222,38 @@ def test_stereo_projection_rays_match_opencv(live_server) -> None:
         playwright.stop()
 
 
+def test_3d_labels_collect_on_demand_for_debug(live_server) -> None:
+    """默认渲染循环不采集标签调试数据；开启调试开关后才按帧采集。"""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    try:
+        playwright = playwright_api.sync_playwright().start()
+        browser = playwright.chromium.launch()
+    except Exception as exc:  # pragma: no cover - 本机无浏览器时跳过
+        pytest.skip(f"未安装 Playwright Chromium：{exc}")
+    page = browser.new_page(viewport={"width": 1280, "height": 800})
+    try:
+        page.goto(f"http://127.0.0.1:{live_server}/")
+        page.get_by_role("button", name="开始使用").click()
+        page.get_by_test_id("scene3d").wait_for()
+        page.get_by_role("tab", name="手眼标定").click()
+        page.wait_for_function("window.__CALIBRATE_3D_SCENE__?.module === 'hand_eye'", timeout=30_000)
+        page.wait_for_timeout(200)
+        labels = page.evaluate("window.__CALIBRATE_3D_LABELS__ ?? []")
+        assert labels == [], "默认渲染循环不应采集标签调试数据"
+        page.evaluate("window.__CALIBRATE_3D_LABEL_DEBUG_REFERENCE__ = window.__CALIBRATE_3D_LABELS__")
+        page.wait_for_timeout(100)
+        assert page.evaluate(
+            "window.__CALIBRATE_3D_LABEL_DEBUG_REFERENCE__ === window.__CALIBRATE_3D_LABELS__"
+        ), "非 debug 分支不应每帧重建标签数组"
+
+        page.evaluate("window.__CALIBRATE_3D_DEBUG__ = true")
+        page.wait_for_function("window.__CALIBRATE_3D_LABELS__?.length > 0", timeout=30_000)
+        assert len(page.evaluate("window.__CALIBRATE_3D_LABELS__")) > 0
+    finally:
+        browser.close()
+        playwright.stop()
+
+
 def test_3d_labels_follow_their_anchors_while_orbiting(live_server) -> None:
     """标签是坐标系的注记：旋转时渲染位置必须跟随锚点，不能独立漂移。"""
     playwright_api = pytest.importorskip("playwright.sync_api")
@@ -232,6 +264,7 @@ def test_3d_labels_follow_their_anchors_while_orbiting(live_server) -> None:
         pytest.skip(f"未安装 Playwright Chromium：{exc}")
     page = browser.new_page(viewport={"width": 1280, "height": 800})
     try:
+        page.add_init_script("window.__CALIBRATE_3D_DEBUG__ = true")
         page.goto(f"http://127.0.0.1:{live_server}/")
         page.wait_for_timeout(500)
         page.get_by_role("button", name="开始使用").click()
@@ -406,6 +439,7 @@ def test_3d_result_labels_render_without_hiding(live_server) -> None:
         pytest.skip(f"未安装 Playwright Chromium：{exc}")
     page = browser.new_page(viewport={"width": 1680, "height": 950})
     try:
+        page.add_init_script("window.__CALIBRATE_3D_DEBUG__ = true")
         page.goto(f"http://127.0.0.1:{live_server}/")
         page.get_by_role("button", name="开始使用").click()
         page.get_by_test_id("load-sample").wait_for()

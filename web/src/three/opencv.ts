@@ -242,6 +242,7 @@ export function textSprite(text: string, color: string): CSS2DObject {
   const outer = document.createElement("div");
   outer.dataset.labelText = text;
   outer.style.pointerEvents = "none";
+  outer.style.visibility = "visible";
   const inner = document.createElement("span");
   inner.textContent = text;
   inner.style.display = "inline-block";
@@ -256,6 +257,7 @@ export function textSprite(text: string, color: string): CSS2DObject {
   inner.style.textShadow = "0 0 4px rgba(224, 229, 236, 0.7)";
   inner.style.whiteSpace = "nowrap";
   inner.style.willChange = "transform";
+  inner.style.transform = "translate3d(0, 0, 0)";
   outer.appendChild(inner);
   return new CSS2DObject(outer);
 }

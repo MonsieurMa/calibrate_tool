@@ -41,6 +41,7 @@ interface ScreenLabel {
 declare global {
   interface Window {
     __CALIBRATE_3D_LABELS__?: LabelDebugBox[];
+    __CALIBRATE_3D_DEBUG__?: boolean;
     __CALIBRATE_3D_SCENE__?: SceneDebugInfo | null;
   }
 }
@@ -54,8 +55,6 @@ function collectLabels(labelElement: HTMLElement, canvas: HTMLElement): LabelDeb
     const text = child.dataset.labelText;
     const inner = child.firstElementChild;
     if (!text || !(inner instanceof HTMLElement)) continue;
-    child.style.visibility = "visible";
-    inner.style.transform = "translate3d(0, 0, 0)";
     const anchor = child.getBoundingClientRect();
     const anchorX = anchor.left + anchor.width / 2 - canvasRect.left;
     const anchorY = anchor.top + anchor.height / 2 - canvasRect.top;
@@ -126,7 +125,8 @@ function resize(): void {
 onMounted(() => {
   if (!container.value) return;
   try {
-    renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    const isDebugMode = window.__CALIBRATE_3D_DEBUG__ === true;
+    renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: isDebugMode });
     labelRenderer = new CSS2DRenderer();
   } catch (err) {
     error.value = `当前浏览器/显卡不支持 WebGL2，无法显示 3D 演示：${err instanceof Error ? err.message : String(err)}`;
@@ -163,7 +163,9 @@ onMounted(() => {
     if (renderer && scene && camera && labelRenderer) {
       renderer.render(scene, camera);
       labelRenderer.render(scene, camera);
-      window.__CALIBRATE_3D_LABELS__ = collectLabels(labelRenderer.domElement, renderer.domElement);
+      if (window.__CALIBRATE_3D_DEBUG__ === true) {
+        window.__CALIBRATE_3D_LABELS__ = collectLabels(labelRenderer.domElement, renderer.domElement);
+      }
     }
   };
   animate();
