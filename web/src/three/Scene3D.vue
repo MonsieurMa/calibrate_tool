@@ -163,10 +163,9 @@ onMounted(() => {
     if (renderer && scene && camera && labelRenderer) {
       renderer.render(scene, camera);
       labelRenderer.render(scene, camera);
-      window.__CALIBRATE_3D_LABELS__ =
-        window.__CALIBRATE_3D_DEBUG__ === true
-          ? collectLabels(labelRenderer.domElement, renderer.domElement)
-          : [];
+      if (window.__CALIBRATE_3D_DEBUG__ === true) {
+        window.__CALIBRATE_3D_LABELS__ = collectLabels(labelRenderer.domElement, renderer.domElement);
+      }
     }
   };
   animate();

@@ -240,6 +240,11 @@ def test_3d_labels_collect_on_demand_for_debug(live_server) -> None:
         page.wait_for_timeout(200)
         labels = page.evaluate("window.__CALIBRATE_3D_LABELS__ ?? []")
         assert labels == [], "默认渲染循环不应采集标签调试数据"
+        page.evaluate("window.__CALIBRATE_3D_LABEL_DEBUG_REFERENCE__ = window.__CALIBRATE_3D_LABELS__")
+        page.wait_for_timeout(100)
+        assert page.evaluate(
+            "window.__CALIBRATE_3D_LABEL_DEBUG_REFERENCE__ === window.__CALIBRATE_3D_LABELS__"
+        ), "非 debug 分支不应每帧重建标签数组"
 
         page.evaluate("window.__CALIBRATE_3D_DEBUG__ = true")
         page.wait_for_function("window.__CALIBRATE_3D_LABELS__?.length > 0", timeout=30_000)
