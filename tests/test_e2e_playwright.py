@@ -304,6 +304,7 @@ def test_principle_explains_coordinate_frames_for_every_module(live_server) -> N
     except Exception as exc:  # pragma: no cover - 本机无浏览器时跳过
         pytest.skip(f"未安装 Playwright Chromium：{exc}")
     page = browser.new_page(viewport={"width": 1680, "height": 950})
+    page.add_init_script("window.__CALIBRATE_3D_DEBUG__ = true")
     try:
         page.goto(f"http://127.0.0.1:{live_server}/")
         page.get_by_role("button", name="开始使用").click()
@@ -482,6 +483,7 @@ def test_3d_scene_has_view_reset_and_presets(live_server) -> None:
     except Exception as exc:  # pragma: no cover - 本机无浏览器时跳过
         pytest.skip(f"未安装 Playwright Chromium：{exc}")
     page = browser.new_page(viewport={"width": 1680, "height": 950})
+    page.add_init_script("window.__CALIBRATE_3D_DEBUG__ = true")
     try:
         page.goto(f"http://127.0.0.1:{live_server}/")
         page.get_by_role("button", name="开始使用").click()
@@ -518,7 +520,7 @@ def test_3d_scene_has_view_reset_and_presets(live_server) -> None:
                     view.target[1] - initial.target[1],
                     view.target[2] - initial.target[2],
                 );
-                return position < 1 && target < 1;
+                return position < 1e-6 && target < 1e-6;
             }""",
             arg=initial,
             timeout=30_000,
@@ -537,6 +539,52 @@ def test_3d_scene_has_view_reset_and_presets(live_server) -> None:
             positions.append(page.evaluate("window.__CALIBRATE_3D_VIEW__.position"))
         for left, right in zip(positions, positions[1:], strict=False):
             assert sum(abs(a - b) for a, b in zip(left, right)) > 5
+    finally:
+        browser.close()
+        playwright.stop()
+
+
+def test_3d_camera_behind_preset_uses_scene_optical_axis(live_server) -> None:
+    """“相机背后”必须以场景自身光轴为准：观察者位于光轴负方向。"""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    try:
+        playwright = playwright_api.sync_playwright().start()
+        browser = playwright.chromium.launch()
+    except Exception as exc:  # pragma: no cover - 本机无浏览器时跳过
+        pytest.skip(f"未安装 Playwright Chromium：{exc}")
+    page = browser.new_page(viewport={"width": 1680, "height": 950})
+    try:
+        page.goto(f"http://127.0.0.1:{live_server}/")
+        page.get_by_role("button", name="开始使用").click()
+        page.get_by_test_id("scene3d").wait_for()
+
+        tabs = {
+            "mono": "张氏标定",
+            "nine_point": "九点标定",
+            "stereo": "双目标定",
+            "hand_eye": "手眼标定",
+        }
+        for module, tab in tabs.items():
+            page.get_by_role("tab", name=tab).click()
+            page.wait_for_function(
+                "(state) => window.__CALIBRATE_3D_SCENE__?.module === state.module "
+                "&& !!window.__CALIBRATE_3D_SCENE__?.opticalAxis",
+                arg={"module": module},
+                timeout=30_000,
+            )
+            info = page.evaluate("window.__CALIBRATE_3D_SCENE__")
+            page.get_by_test_id("scene3d-view-behind").click()
+            page.wait_for_function("window.__CALIBRATE_3D_VIEW__?.position?.length === 3", timeout=30_000)
+            view = page.evaluate("window.__CALIBRATE_3D_VIEW__")
+            origin = info["opticalAxis"]["origin"]
+            direction = info["opticalAxis"]["direction"]
+            delta = [
+                view["position"][0] - origin["x"],
+                view["position"][1] - origin["y"],
+                view["position"][2] - origin["z"],
+            ]
+            dot = delta[0] * direction["x"] + delta[1] * direction["y"] + delta[2] * direction["z"]
+            assert dot < 0, f"{module} 相机背后预设应位于光轴负方向：dot={dot}"
     finally:
         browser.close()
         playwright.stop()

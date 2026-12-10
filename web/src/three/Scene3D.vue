@@ -3,9 +3,9 @@ import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import NeuButton from "../ui/NeuButton.vue";
 import { PALETTE, disposeObject } from "./opencv";
-import type { SceneDebugInfo, SceneSetup, SceneViewPreset } from "./scenes";
+import type { SceneDebugInfo, SceneSetup } from "./scenes";
+import type { ViewPreset } from "./opencv";
 
 const props = defineProps<{ setup: SceneSetup | null }>();
 const container = ref<HTMLElement | null>(null);
@@ -16,7 +16,7 @@ let camera: THREE.PerspectiveCamera | null = null;
 let controls: OrbitControls | null = null;
 let scene: THREE.Scene | null = null;
 let cleanup: (() => void) | null = null;
-let viewFrame: ((camera: THREE.PerspectiveCamera, controls: OrbitControls, preset?: SceneViewPreset) => void) | null = null;
+let viewFrame: ((camera: THREE.PerspectiveCamera, controls: OrbitControls, preset?: ViewPreset) => void) | null = null;
 let fittedModule: string | null = null;
 let frame = 0;
 let resizeObserver: ResizeObserver | null = null;
@@ -46,6 +46,7 @@ declare global {
     __CALIBRATE_3D_LABELS__?: LabelDebugBox[];
     __CALIBRATE_3D_SCENE__?: SceneDebugInfo | null;
     __CALIBRATE_3D_VIEW__?: { position: number[]; target: number[] };
+    __CALIBRATE_3D_DEBUG__?: boolean;
   }
 }
 
@@ -133,7 +134,7 @@ function setViewDebug(): void {
   };
 }
 
-function applyPreset(preset: SceneViewPreset): void {
+function applyPreset(preset: ViewPreset): void {
   if (!camera || !controls || !viewFrame) return;
   viewFrame(camera, controls, preset);
   setViewDebug();
@@ -191,7 +192,7 @@ onMounted(() => {
       renderer.render(scene, camera);
       labelRenderer.render(scene, camera);
       window.__CALIBRATE_3D_LABELS__ = collectLabels(labelRenderer.domElement, renderer.domElement);
-      setViewDebug();
+      if (window.__CALIBRATE_3D_DEBUG__ === true) setViewDebug();
     }
   };
   animate();
@@ -199,6 +200,8 @@ onMounted(() => {
 });
 
 watch(() => props.setup, apply);
+
+defineExpose({ applyPreset });
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(frame);
@@ -213,13 +216,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="scene3d neu-inset" data-testid="scene3d">
-    <div class="scene3d__toolbar">
-      <NeuButton size="sm" data-testid="scene3d-reset-view" @click="applyPreset('fit')">重置</NeuButton>
-      <NeuButton size="sm" data-testid="scene3d-view-side" @click="applyPreset('side')">侧视</NeuButton>
-      <NeuButton size="sm" data-testid="scene3d-view-three-quarter" @click="applyPreset('three-quarter')">3/4</NeuButton>
-      <NeuButton size="sm" data-testid="scene3d-view-top" @click="applyPreset('top')">俯视</NeuButton>
-      <NeuButton size="sm" data-testid="scene3d-view-behind" @click="applyPreset('behind')">相机背后</NeuButton>
-    </div>
     <div ref="container" class="scene3d__canvas"></div>
     <p v-if="error" class="scene3d__error" data-testid="scene3d-error">{{ error }}</p>
     <span class="scene3d__hint">拖动旋转 · 滚轮缩放 · 右键平移</span>
@@ -233,17 +229,6 @@ onBeforeUnmount(() => {
   min-height: 260px;
   padding: 0;
   overflow: hidden;
-}
-
-.scene3d__toolbar {
-  position: absolute;
-  left: 12px;
-  top: 12px;
-  z-index: 2;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--spacing-8);
-  max-width: calc(100% - 24px);
 }
 
 .scene3d__canvas {
