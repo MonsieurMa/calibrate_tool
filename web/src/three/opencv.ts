@@ -345,7 +345,7 @@ export function imagePlaneCorners(k: Intrinsics, width: number, height: number):
   ];
 }
 
-/** 等效镜头是 3D 教学模型：凸透镜 + 前/后焦点 + 物理感光面 + 视锥；尺寸在显示空间归一化，不承诺物理等比。 */
+/** 相机本体是 3D 教学模型：等效凸透镜 + 机身 + 前/后焦点 + 物理感光面 + 视锥；尺寸在显示空间归一化，不承诺物理等比。 */
 export function makeCameraModel(
   k: Intrinsics,
   width: number,
@@ -356,9 +356,11 @@ export function makeCameraModel(
   const group = new THREE.Group();
   group.add(makeFrustum(k, width, height, far));
   const scale = THREE.MathUtils.clamp(Math.min(width, height) * 0.06, 32, 88);
+  const imagePlaneZ = Math.max(1, k.fx);
 
   // 凸透镜等效模型：透镜中心在 O_c，扁球体表示双凸透镜；不按光学玻璃物理等比绘制。
   const lensRadius = scale * 0.72;
+  const lensHalfThickness = lensRadius * 0.12;
   const lens = new THREE.Mesh(
     new THREE.SphereGeometry(lensRadius, 36, 20),
     new THREE.MeshStandardMaterial({
@@ -370,7 +372,7 @@ export function makeCameraModel(
       side: THREE.DoubleSide,
     }),
   );
-  lens.scale.z = 0.12;
+  lens.scale.z = lensHalfThickness / lensRadius;
   lens.position.z = 0;
   const lensRim = new THREE.Mesh(
     new THREE.TorusGeometry(lensRadius, lensRadius * 0.055, 12, 48),
@@ -387,6 +389,10 @@ export function makeCameraModel(
   // 等效像平面/前焦点在 far 处；后焦点在透镜后方；感光面更靠后，仅示意 v > f。
   const focal = Math.max(1, far);
   const sensorDistance = focal * 1.35;
+  const sensorThickness = scale * 0.06;
+  const sensorGap = scale * 0.04;
+  const pinLength = scale * 0.12;
+  const pinSection = scale * 0.05;
   const markerRadius = Math.max(2.2, scale * 0.045);
   const frontFocus = new THREE.Mesh(
     new THREE.SphereGeometry(markerRadius, 12, 12),
@@ -407,19 +413,134 @@ export function makeCameraModel(
   }
   const sensorWidth = scale * 1.45;
   const sensorHeight = scale * 1.05;
-  const sensor = new THREE.Mesh(
-    new THREE.PlaneGeometry(sensorWidth, sensorHeight),
+  const sensorGroup = new THREE.Group();
+  sensorGroup.name = "sensorGroup";
+  const chipGeometry = new THREE.BoxGeometry(sensorWidth, sensorHeight, sensorThickness);
+  const chip = new THREE.Mesh(
+    chipGeometry,
+    new THREE.MeshStandardMaterial({ color: 0x243244, roughness: 0.55, metalness: 0.1 }),
+  );
+  chip.position.z = -sensorDistance;
+  chip.renderOrder = 2;
+  const photosensitive = new THREE.Mesh(
+    new THREE.PlaneGeometry(sensorWidth * 0.86, sensorHeight * 0.86),
     new THREE.MeshBasicMaterial({
       color: invertedTexture ? 0xffffff : PALETTE.mint,
       map: invertedTexture,
       transparent: true,
       opacity: invertedTexture ? 0.94 : 0.55,
       side: THREE.DoubleSide,
+      depthWrite: false,
     }),
   );
-  sensor.position.z = -sensorDistance;
+  photosensitive.position.z = -sensorDistance + sensorThickness / 2 + sensorGap;
+  photosensitive.renderOrder = 1;
+
+  const spacing = scale * 0.22;
+  const pinCount = {
+    top: Math.max(3, Math.floor(sensorWidth / spacing)),
+    right: Math.max(3, Math.floor(sensorHeight / spacing)),
+    bottom: Math.max(3, Math.floor(sensorWidth / spacing)),
+    left: Math.max(3, Math.floor(sensorHeight / spacing)),
+  };
+  const totalPins = pinCount.top + pinCount.right + pinCount.bottom + pinCount.left;
+  const pinMesh = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(pinLength, pinSection, pinSection),
+    new THREE.MeshStandardMaterial({ color: 0xc9a227, roughness: 0.45, metalness: 0.35 }),
+    totalPins,
+  );
+  pinMesh.name = "sensorPins";
+  const pinMatrix = new THREE.Matrix4();
+  const pinQuaternionX = new THREE.Quaternion();
+  const pinQuaternionY = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+  const pinScale = new THREE.Vector3(1, 1, 1);
+  let pinIndex = 0;
+  const addPin = (position: THREE.Vector3, quaternion: THREE.Quaternion): void => {
+    pinMatrix.compose(position, quaternion, pinScale);
+    pinMesh.setMatrixAt(pinIndex, pinMatrix);
+    pinIndex += 1;
+  };
+  const pinOffset = pinLength / 2;
+  for (let index = 0; index < pinCount.top; index += 1) {
+    const ratio = (index + 1) / (pinCount.top + 1);
+    addPin(
+      new THREE.Vector3(-sensorWidth / 2 + sensorWidth * ratio, -sensorHeight / 2 - pinOffset, -sensorDistance),
+      pinQuaternionX,
+    );
+  }
+  for (let index = 0; index < pinCount.bottom; index += 1) {
+    const ratio = (index + 1) / (pinCount.bottom + 1);
+    addPin(
+      new THREE.Vector3(-sensorWidth / 2 + sensorWidth * ratio, sensorHeight / 2 + pinOffset, -sensorDistance),
+      pinQuaternionX,
+    );
+  }
+  for (let index = 0; index < pinCount.left; index += 1) {
+    const ratio = (index + 1) / (pinCount.left + 1);
+    addPin(
+      new THREE.Vector3(-sensorWidth / 2 - pinOffset, -sensorHeight / 2 + sensorHeight * ratio, -sensorDistance),
+      pinQuaternionY,
+    );
+  }
+  for (let index = 0; index < pinCount.right; index += 1) {
+    const ratio = (index + 1) / (pinCount.right + 1);
+    addPin(
+      new THREE.Vector3(sensorWidth / 2 + pinOffset, -sensorHeight / 2 + sensorHeight * ratio, -sensorDistance),
+      pinQuaternionY,
+    );
+  }
+  pinMesh.instanceMatrix.needsUpdate = true;
+  sensorGroup.add(chip, photosensitive, pinMesh);
+
+  const bodyWidth = scale * 1.8;
+  const bodyHeight = scale * 1.5;
+  const bodyZFront = -lensHalfThickness;
+  const bodyZBack = -sensorDistance - sensorThickness / 2 - scale * 0.35;
+  const bodyLength = bodyZFront - bodyZBack;
+  const bodyGroup = new THREE.Group();
+  bodyGroup.name = "bodyGroup";
+  const bodyGeometry = new THREE.BoxGeometry(bodyWidth, bodyHeight, bodyLength);
+  const body = new THREE.Mesh(
+    bodyGeometry,
+    new THREE.MeshStandardMaterial({
+      color: 0xd3d9e2,
+      transparent: true,
+      opacity: 0.18,
+      roughness: 0.35,
+      metalness: 0.05,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  body.position.z = (bodyZFront + bodyZBack) / 2;
+  body.renderOrder = 4;
+  const bodyEdges = new THREE.LineSegments(
+    new THREE.EdgesGeometry(bodyGeometry),
+    new THREE.LineBasicMaterial({ color: 0x9fd0ff, transparent: true, opacity: 0.78 }),
+  );
+  bodyEdges.position.copy(body.position);
+  bodyEdges.renderOrder = 5;
+  bodyGroup.add(body, bodyEdges);
+
+  const cameraModel = {
+    body: { width: bodyWidth, height: bodyHeight, zFront: bodyZFront, zBack: bodyZBack },
+    lens: { radius: lensRadius, halfThickness: lensHalfThickness, z: 0 },
+    sensor: {
+      width: sensorWidth,
+      height: sensorHeight,
+      z: -sensorDistance,
+      thickness: sensorThickness,
+      gap: sensorGap,
+      pinLength,
+    },
+    imagePlaneZ: k.fx,
+    scale,
+    pinCount,
+    hasCameraBody: true,
+  };
+  group.userData.cameraModel = cameraModel;
   group.add(line([new THREE.Vector3(0, 0, -focal * 1.2), new THREE.Vector3(0, 0, focal)], PALETTE.coral, true, 0.45));
-  group.add(lens, lensRim, frontFocus, backFocus, sensor);
+  group.add(lens, lensRim, frontFocus, backFocus, sensorGroup, bodyGroup);
   group.userData.equivalentLens = true;
   group.userData.cameraBody = true;
   return group;
@@ -502,6 +623,16 @@ export function proceduralChecker(board: BoardSpec): THREE.CanvasTexture {
 export interface OpticalAxis {
   origin: THREE.Vector3;
   direction: THREE.Vector3;
+}
+
+export interface CameraModelInfo {
+  body: { width: number; height: number; zFront: number; zBack: number };
+  lens: { radius: number; halfThickness: number; z: number };
+  sensor: { width: number; height: number; z: number; thickness: number; gap: number; pinLength: number };
+  imagePlaneZ: number;
+  scale: number;
+  pinCount: { top: number; right: number; bottom: number; left: number };
+  hasCameraBody: boolean;
 }
 
 function setCameraView(

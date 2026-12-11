@@ -328,7 +328,7 @@ const APPLICATION_FIELDS: Record<string, { key: string; label: string; default: 
 const applicationFields = computed(() => APPLICATION_FIELDS[props.module] ?? []);
 const SCALAR_APPLICATION_FIELDS = new Set(["view_index", "disparity"]);
 const LAYER_CONTROLS: { key: keyof SceneLayerState; label: string; testId: string }[] = [
-  { key: "cameras", label: "等效镜头", testId: "layer-cameras" },
+  { key: "cameras", label: "相机本体", testId: "layer-cameras" },
   { key: "frames", label: "坐标系", testId: "layer-frames" },
   { key: "boards", label: "标定板", testId: "layer-boards" },
   { key: "imagePlanes", label: "像平面", testId: "layer-image-planes" },

@@ -459,6 +459,10 @@ def test_3d_result_labels_render_without_hiding(live_server) -> None:
         assert any("O-uv" in text for text in texts), "3D 应标出像素坐标系 O-uv"
         for index, box in enumerate(boxes):
             assert box["width"] > 0 and box["height"] > 0, f"第 {index} 个标签尺寸无效"
+        page.wait_for_function(
+            "document.querySelectorAll('[data-label-text] > span').length > 0",
+            timeout=30_000,
+        )
         label_styles = page.evaluate(
             """Array.from(document.querySelectorAll('[data-label-text] > span')).map((item) => ({
                 text: item.parentElement?.dataset.labelText,
@@ -516,13 +520,13 @@ def test_3d_scene_preserves_view_across_rebuilds(live_server) -> None:
         page.wait_for_function("window.__CALIBRATE_3D_VIEW__?.position?.length === 3", timeout=30_000)
         initial = page.evaluate("window.__CALIBRATE_3D_VIEW__")
 
-        page.get_by_role("switch", name="等效镜头").click()
+        page.get_by_role("switch", name="相机本体").click()
         page.wait_for_function("window.__CALIBRATE_3D_SCENE__?.hasCameraBody === false", timeout=30_000)
         rebuilt = page.evaluate("window.__CALIBRATE_3D_VIEW__")
         assert rebuilt["position"] == pytest.approx(initial["position"], abs=1e-6)
         assert rebuilt["target"] == pytest.approx(initial["target"], abs=1e-6)
 
-        page.get_by_role("switch", name="等效镜头").click()
+        page.get_by_role("switch", name="相机本体").click()
         page.wait_for_function("window.__CALIBRATE_3D_SCENE__?.hasCameraBody === true", timeout=30_000)
         restored = page.evaluate("window.__CALIBRATE_3D_VIEW__")
         assert restored["position"] == pytest.approx(initial["position"], abs=1e-6)
@@ -658,8 +662,64 @@ def test_3d_camera_behind_preset_uses_scene_optical_axis(live_server) -> None:
         playwright.stop()
 
 
+def test_3d_camera_model_has_body_sensor_and_pins(live_server) -> None:
+    """四个模块的相机本体都包含前置凸透镜、机身、芯片、感光面和四周引脚。"""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    try:
+        playwright = playwright_api.sync_playwright().start()
+        browser = playwright.chromium.launch()
+    except Exception as exc:  # pragma: no cover - 本机无浏览器时跳过
+        pytest.skip(f"未安装 Playwright Chromium：{exc}")
+    page = browser.new_page(viewport={"width": 1680, "height": 950})
+    page.add_init_script("window.__CALIBRATE_3D_DEBUG__ = true")
+    try:
+        page.goto(f"http://127.0.0.1:{live_server}/")
+        page.get_by_role("button", name="开始使用").click()
+        page.get_by_test_id("scene3d").wait_for()
+
+        tabs = {
+            "mono": "张氏标定",
+            "nine_point": "九点标定",
+            "stereo": "双目标定",
+            "hand_eye": "手眼标定",
+        }
+        for module, tab in tabs.items():
+            page.get_by_role("tab", name=tab).click()
+            page.wait_for_function(
+                "(state) => window.__CALIBRATE_3D_SCENE__?.module === state.module "
+                "&& !!window.__CALIBRATE_3D_SCENE__?.cameraModel",
+                arg={"module": module},
+                timeout=30_000,
+            )
+            model = page.evaluate("window.__CALIBRATE_3D_SCENE__.cameraModel")
+            assert model["lens"]["radius"] > 0
+            assert model["hasCameraBody"] is True
+            assert model["body"]["zFront"] <= model["lens"]["z"] - model["lens"]["halfThickness"] + model["scale"] * 0.05
+            assert model["body"]["width"] > 2 * model["lens"]["radius"]
+            assert model["body"]["height"] > 2 * model["lens"]["radius"]
+            assert model["body"]["zBack"] < model["sensor"]["z"] - model["sensor"]["thickness"] / 2
+            assert model["body"]["zFront"] > model["sensor"]["z"] + model["sensor"]["thickness"] / 2
+            assert model["body"]["zFront"] < model["imagePlaneZ"]
+            assert model["body"]["width"] > model["sensor"]["width"] + 2 * model["sensor"]["pinLength"]
+            assert model["body"]["height"] > model["sensor"]["height"] + 2 * model["sensor"]["pinLength"]
+            assert 0 < model["sensor"]["gap"] <= model["sensor"]["thickness"]
+            assert all(count >= 3 for count in model["pinCount"].values())
+
+        page.get_by_role("switch", name="相机本体").click()
+        page.wait_for_function("window.__CALIBRATE_3D_SCENE__?.hasCameraBody === false", timeout=30_000)
+        page.get_by_role("switch", name="相机本体").click()
+        page.wait_for_function(
+            "window.__CALIBRATE_3D_SCENE__?.hasCameraBody === true "
+            "&& !!window.__CALIBRATE_3D_SCENE__?.cameraModel",
+            timeout=30_000,
+        )
+    finally:
+        browser.close()
+        playwright.stop()
+
+
 def test_3d_scene_has_complete_frames_camera_layers_and_trace(live_server) -> None:
-    """3D 必须画完整坐标系与凸透镜等效镜头，支持图层开关和点追踪计算过程。"""
+    """3D 必须画完整坐标系与相机本体，支持图层开关和点追踪计算过程。"""
     playwright_api = pytest.importorskip("playwright.sync_api")
     try:
         playwright = playwright_api.sync_playwright().start()
@@ -688,7 +748,7 @@ def test_3d_scene_has_complete_frames_camera_layers_and_trace(live_server) -> No
                 timeout=30_000,
             )
             info = page.evaluate("window.__CALIBRATE_3D_SCENE__")
-            assert info["hasCameraBody"], f"{module} 必须显示等效镜头"
+            assert info["hasCameraBody"], f"{module} 必须显示相机本体"
             if module == "stereo":
                 stereo_texts = page.evaluate(
                     """Array.from(document.querySelectorAll('[data-label-text]'))
@@ -705,9 +765,9 @@ def test_3d_scene_has_complete_frames_camera_layers_and_trace(live_server) -> No
                 assert "X_F" in hand_eye_texts, "手眼 3D 缺少法兰轴标签 X_F"
                 assert "X_b" in hand_eye_texts, "手眼 3D 缺少标定板轴标签 X_b"
 
-        page.get_by_role("switch", name="等效镜头").click()
+        page.get_by_role("switch", name="相机本体").click()
         page.wait_for_function("window.__CALIBRATE_3D_SCENE__?.hasCameraBody === false")
-        page.get_by_role("switch", name="等效镜头").click()
+        page.get_by_role("switch", name="相机本体").click()
         page.wait_for_function("window.__CALIBRATE_3D_SCENE__?.hasCameraBody === true")
 
         page.get_by_role("tab", name="张氏标定").click()
