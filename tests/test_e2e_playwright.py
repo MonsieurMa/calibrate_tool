@@ -459,19 +459,20 @@ def test_3d_result_labels_render_without_hiding(live_server) -> None:
         assert any("O-uv" in text for text in texts), "3D 应标出像素坐标系 O-uv"
         for index, box in enumerate(boxes):
             assert box["width"] > 0 and box["height"] > 0, f"第 {index} 个标签尺寸无效"
-        page.wait_for_function(
-            "document.querySelectorAll('[data-label-text] > span').length > 0",
+        # apply() 重建会先清空标签 DOM，新标签下一帧才挂回：在同一段 JS 里等非空再返回，避免读到清空态。
+        label_styles = page.wait_for_function(
+            """() => {
+                const styles = Array.from(document.querySelectorAll('[data-label-text] > span')).map((item) => ({
+                    text: item.parentElement?.dataset.labelText,
+                    fontSize: Number.parseFloat(getComputedStyle(item).fontSize),
+                    color: getComputedStyle(item).color,
+                    opacity: Number.parseFloat(getComputedStyle(item).opacity),
+                    visibility: getComputedStyle(item).visibility,
+                }));
+                return styles.length ? styles : null;
+            }""",
             timeout=30_000,
-        )
-        label_styles = page.evaluate(
-            """Array.from(document.querySelectorAll('[data-label-text] > span')).map((item) => ({
-                text: item.parentElement?.dataset.labelText,
-                fontSize: Number.parseFloat(getComputedStyle(item).fontSize),
-                color: getComputedStyle(item).color,
-                opacity: Number.parseFloat(getComputedStyle(item).opacity),
-                visibility: getComputedStyle(item).visibility,
-            }))"""
-        )
+        ).json_value()
         assert label_styles
         assert all(12 <= style["fontSize"] <= 15 for style in label_styles), "3D 标签字号应适中可读"
         assert all(
@@ -750,17 +751,25 @@ def test_3d_scene_has_complete_frames_camera_layers_and_trace(live_server) -> No
             info = page.evaluate("window.__CALIBRATE_3D_SCENE__")
             assert info["hasCameraBody"], f"{module} 必须显示相机本体"
             if module == "stereo":
-                stereo_texts = page.evaluate(
-                    """Array.from(document.querySelectorAll('[data-label-text]'))
-                        .map((item) => item.dataset.labelText)"""
-                )
+                stereo_texts = page.wait_for_function(
+                    """() => {
+                        const texts = Array.from(document.querySelectorAll('[data-label-text]'))
+                            .map((item) => item.dataset.labelText);
+                        return texts.length ? texts : null;
+                    }""",
+                    timeout=30_000,
+                ).json_value()
                 assert "X_cL" in stereo_texts, "双目 3D 缺少左相机轴标签 X_cL"
                 assert "X_cR" in stereo_texts, "双目 3D 缺少右相机轴标签 X_cR"
             if module == "hand_eye":
-                hand_eye_texts = page.evaluate(
-                    """Array.from(document.querySelectorAll('[data-label-text]'))
-                        .map((item) => item.dataset.labelText)"""
-                )
+                hand_eye_texts = page.wait_for_function(
+                    """() => {
+                        const texts = Array.from(document.querySelectorAll('[data-label-text]'))
+                            .map((item) => item.dataset.labelText);
+                        return texts.length ? texts : null;
+                    }""",
+                    timeout=30_000,
+                ).json_value()
                 assert "X_B" in hand_eye_texts, "手眼 3D 缺少基座轴标签 X_B"
                 assert "X_F" in hand_eye_texts, "手眼 3D 缺少法兰轴标签 X_F"
                 assert "X_b" in hand_eye_texts, "手眼 3D 缺少标定板轴标签 X_b"
