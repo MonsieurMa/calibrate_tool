@@ -10,7 +10,6 @@ import {
   boardTextureSizeMm,
   displayIntrinsics,
   fitCamera,
-  frameAxes,
   frameAxesWithLabels,
   imageAxes,
   imagePlaneCorners,

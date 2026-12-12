@@ -142,27 +142,6 @@ function axisArrow(group: THREE.Group, direction: THREE.Vector3, size: number, c
   group.add(cone);
 }
 
-export function frameAxes(size: number, labels = false): THREE.Group {
-  const group = new THREE.Group();
-  const axes: [THREE.Vector3, number][] = [
-    [new THREE.Vector3(1, 0, 0), 0xd9534f],
-    [new THREE.Vector3(0, 1, 0), 0x5cb85c],
-    [new THREE.Vector3(0, 0, 1), 0x5b9bd5],
-  ];
-  for (const [direction, color] of axes) {
-    axisArrow(group, direction, size, color);
-  }
-  if (labels) {
-    const names = ["x", "y", "z"];
-    axes.forEach(([direction], index) => {
-      const sprite = screenLabel(names[index], "#3d4451", 0.032);
-      sprite.position.copy(direction.clone().multiplyScalar(size * 1.15));
-      group.add(sprite);
-    });
-  }
-  return group;
-}
-
 const AXIS_LABEL_COLORS = ["#a93232", "#2e7d32", "#1f4e8c"] as const;
 
 /** 坐标系名称 → 规范轴记号；新增坐标系必须显式补表。 */
@@ -356,7 +335,6 @@ export function makeCameraModel(
   const group = new THREE.Group();
   group.add(makeFrustum(k, width, height, far));
   const scale = THREE.MathUtils.clamp(Math.min(width, height) * 0.06, 32, 88);
-  const imagePlaneZ = Math.max(1, k.fx);
 
   // 凸透镜等效模型：透镜中心在 O_c，扁球体表示双凸透镜；不按光学玻璃物理等比绘制。
   const lensRadius = scale * 0.72;
