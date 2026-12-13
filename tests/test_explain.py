@@ -80,6 +80,41 @@ def test_mono_application_process_matches_project_points() -> None:
     assert pixel == pytest.approx(expected.ravel().tolist(), abs=1e-6)
 
 
+@pytest.mark.parametrize(
+    "model_value",
+    ["radial_2", "radial_3", "standard_5", "rational_8", "fisheye"],
+)
+def test_mono_application_process_matches_opencv_for_every_distortion_model(model_value: str) -> None:
+    """五种畸变模型：application_process 最后一步的像素与 OpenCV 投影一致（< 1e-6 px）。"""
+    model = DistortionModel(model_value)
+    sample_set = generate_mono_sample_set(BOARD, seed=7, view_count=12)
+    objects, images = [], []
+    for view in sample_set.views:
+        detection = detect_board(view.image, BOARD)
+        assert detection.ok, detection.message
+        objects.append(detection.detection.object_points)
+        images.append(detection.detection.image_points)
+    output = calibrate_mono(objects, images, sample_set.frame_size, model)
+    point = [40.0, 60.0, 0.0]
+    trace = explain_mono.application_process(output.data, view_index=3, point=point)
+    assert [item["id"] for item in trace["steps"]] == ["input", "rotate_translate", "normalize", "distort", "pixel"]
+    pixel = np.asarray(trace["steps"][-1]["values"]["pixel"], np.float64)
+    rvec = np.asarray(output.data["rvecs"][3], np.float64).reshape(3, 1)
+    tvec = np.asarray(output.data["tvecs"][3], np.float64).reshape(3, 1)
+    if model == DistortionModel.FISHEYE:
+        expected, _ = cv2.fisheye.projectPoints(
+            np.asarray([point], np.float64).reshape(-1, 1, 3), rvec, tvec,
+            output.data["camera_matrix"],
+            np.asarray(output.data["distortion_coefficients"], np.float64).reshape(-1, 1, 1),
+        )
+    else:
+        expected, _ = cv2.projectPoints(
+            np.asarray([point], np.float64), rvec, tvec,
+            output.data["camera_matrix"], output.data["distortion_coefficients"],
+        )
+    assert pixel == pytest.approx(expected.ravel(), abs=1e-6)
+
+
 def test_nine_point_processes_match_homography_solution() -> None:
     sample_set = generate_mono_sample_set(BOARD, seed=21, view_count=1)
     detection = detect_board(sample_set.views[0].image, BOARD)
