@@ -222,6 +222,7 @@ const sceneSetup = computed<SceneSetup | null>(() => {
     return monoScene({
       k,
       distortion: data?.distortion_coefficients ? (data.distortion_coefficients as number[]) : [demoK1.value, 0, 0, 0, 0],
+      distortionModel: (data?.distortion_model as string | undefined) ?? "standard_5",
       width: size[0],
       height: size[1],
       board: boardSpec.value,
@@ -269,6 +270,7 @@ const sceneSetup = computed<SceneSetup | null>(() => {
       rightK,
       leftDistortion: (data?.left_distortion as number[] | undefined) ?? [0, 0, 0, 0, 0],
       rightDistortion: (data?.right_distortion as number[] | undefined) ?? [0, 0, 0, 0, 0],
+      distortionModel: (data?.distortion_model as string | undefined) ?? "standard_5",
       width: size[0],
       height: size[1],
       rotation: (data?.rotation as number[][]) ?? [[1, 0, 0], [0, 1, 0], [0, 0, 1]],

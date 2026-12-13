@@ -222,6 +222,67 @@ def test_stereo_projection_rays_match_opencv(live_server) -> None:
         playwright.stop()
 
 
+@pytest.mark.parametrize("model_value", ["rational_8", "fisheye"])
+def test_mono_projection_rays_match_opencv_for_distortion_model(live_server, model_value: str) -> None:
+    """rational_8 / fisheye 结果：张氏 3D 的投影光线落点必须与 OpenCV 投影一致（< 1e-6 px）。"""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    try:
+        playwright = playwright_api.sync_playwright().start()
+        browser = playwright.chromium.launch()
+    except Exception as exc:  # pragma: no cover - 本机无浏览器时跳过
+        pytest.skip(f"未安装 Playwright Chromium：{exc}")
+    page = browser.new_page(viewport={"width": 1680, "height": 950})
+    page.set_default_timeout(60_000)
+    try:
+        page.goto(f"http://127.0.0.1:{live_server}/")
+        page.get_by_role("button", name="开始使用").click()
+        page.evaluate(
+            """async (model) => {
+              const uid = localStorage.getItem('calibrate-tool.user-id');
+              const sid = localStorage.getItem('calibrate-tool.last-session');
+              await fetch(`/api/sessions/${sid}/mono/config`, {
+                method: 'PUT',
+                headers: {'X-User-Id': uid, 'Content-Type': 'application/json'},
+                body: JSON.stringify({model}),
+              });
+            }""",
+            model_value,
+        )
+        page.get_by_test_id("load-sample").click()
+        page.get_by_test_id("sample-table").locator("tbody tr").nth(11).wait_for(timeout=60_000)
+        page.get_by_test_id("calibrate").click()
+        page.get_by_test_id("mono-message").filter(has_text="张氏标定完成").wait_for(timeout=120_000)
+        page.get_by_role("tab", name="本次结果").click()
+        page.wait_for_function("window.__CALIBRATE_3D_SCENE__?.module === 'mono'", timeout=60_000)
+        page.wait_for_function(
+            "(window.__CALIBRATE_3D_SCENE__?.projectionRays?.length ?? 0) === 4",
+            timeout=60_000,
+        )
+        rays = page.evaluate("window.__CALIBRATE_3D_SCENE__.projectionRays")
+        data = _result_data(page, "mono")
+        assert data["distortion_model"] == model_value
+        corners = _board_outer_corners(data["board_config"])
+        rvec = np.asarray(data["rvecs"][0], np.float64).reshape(3, 1)
+        tvec = np.asarray(data["tvecs"][0], np.float64).reshape(3, 1)
+        k = np.asarray(data["camera_matrix"], np.float64)
+        d = np.asarray(data["distortion_coefficients"], np.float64).ravel()
+        rotation = cv2.Rodrigues(rvec)[0]
+        for index, corner in enumerate(corners):
+            point_left = rotation @ corner + tvec.ravel()
+            if model_value == "fisheye":
+                pixel = cv2.fisheye.projectPoints(
+                    point_left.reshape(1, 1, 3), np.zeros((3, 1)), np.zeros((3, 1), k.dtype), k, d.reshape(-1, 1, 1)
+                )[0].ravel()
+            else:
+                pixel = cv2.projectPoints(
+                    point_left.reshape(1, 1, 3), np.zeros((3, 1)), np.zeros((3, 1), k.dtype), k, d
+                )[0].ravel()
+            np.testing.assert_allclose(rays[index]["pixel"], pixel, atol=1e-6)
+    finally:
+        browser.close()
+        playwright.stop()
+
+
 def test_3d_labels_collect_on_demand_for_debug(live_server) -> None:
     """默认渲染循环不采集标签调试数据；开启调试开关后才按帧采集。"""
     playwright_api = pytest.importorskip("playwright.sync_api")
