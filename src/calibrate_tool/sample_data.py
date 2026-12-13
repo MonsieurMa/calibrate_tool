@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from .acquisition import save_bmp_raw
+from .boards import detect_board
 from .models import BoardConfig, BoardKind, HandEyeType
 from .session import write_yaml_json
 from .simulator import render_board
@@ -80,7 +81,7 @@ def texture_affine(board: BoardConfig, square_px: int = SQUARE_PX, texture_size=
     else:
         board_width = (board.cols + 1) * square_px
         board_height = (board.rows + 1) * square_px
-        origin = (1.5 * square_px, 1.5 * square_px)  # 第一个圆心在第一格中心
+        origin = (0.5 * square_px, 0.5 * square_px)  # 第一个圆心：render_board 画在 (col+0.5)·square_px
     x0 = (width - board_width) // 2
     y0 = (height - board_height) // 2
     return scale, x0 + origin[0], y0 + origin[1]
@@ -120,6 +121,70 @@ def render_view(
     blurred = cv2.GaussianBlur(distorted, (3, 3), 0.5)
     noisy = blurred.astype(np.float64) + rng.normal(0.0, noise_sigma, blurred.shape)
     return np.clip(noisy, 0.0, 255.0).astype(np.uint8)
+
+
+def _align_truth_to_detection(
+    image: np.ndarray,
+    board: BoardConfig,
+    rvec: np.ndarray,
+    tvec: np.ndarray,
+    camera: CameraTruth,
+) -> tuple[np.ndarray, np.ndarray]:
+    """把真值位姿改写到 ``detect_board`` 返回的角点顺序。
+
+    检测器返回的角点顺序可能与生成顺序相差板面内的对称变换（棋盘格 180° 对称最典型），
+    标定估计按检测顺序解位姿，真值也必须写成同一约定，3D 里真值虚线才能与估计坐标系重合。
+    做法：渲染后真实检测一次，检测点与已知投影点按最近邻配对，求出检测顺序相对生成顺序的
+    板面内旋转和平移，复合进真值位姿。平均配对残差 > 2px 或变换不是纯板面内旋转时直接报错。
+    """
+    detection = detect_board(image, board)
+    if not detection.ok or detection.detection is None:
+        raise RuntimeError(f"示例数据自检失败，无法检测标定板：{detection.message}")
+    object_points = np.asarray(detection.detection.object_points, np.float64).reshape(-1, 3)[:, :2]
+    image_points = np.asarray(detection.detection.image_points, np.float64).reshape(-1, 2)
+    projected, _ = cv2.projectPoints(
+        np.asarray(detection.detection.object_points, np.float64),
+        np.asarray(rvec, np.float64).reshape(3, 1),
+        np.asarray(tvec, np.float64).reshape(3, 1),
+        camera.camera_matrix,
+        camera.distortion,
+    )
+    projected = projected.reshape(-1, 2)
+    if len(image_points) != len(projected):
+        raise RuntimeError("示例数据自检失败：检测点数量与物点数量不一致")
+    distances = np.linalg.norm(image_points[:, None, :] - projected[None, :, :], axis=2)
+    nearest = distances.argmin(axis=1)
+    # 用平均残差衡量配对质量：正确配对的检测噪声均值约 0.6–1.2px（ChArUco 最高），
+    # 错误配对（对称性/约定不一致）是几十像素量级，2px 阈值留足判别余量。
+    pairing_error = float(distances[np.arange(len(nearest)), nearest].mean())
+    if pairing_error > 2.0:
+        raise RuntimeError(
+            f"示例数据自检失败：检测点与投影点平均配对残差 {pairing_error:.2f}px 超过 2px"
+        )
+    # 检测点 j 是物方 canonical[k(j)]（nearest），检测器赋给它 canonical[j]。
+    # 求板面内变换 M：检测器坐标 canonical[j] → 生成顺序坐标 canonical[k(j)]，
+    # 真值改写为 P_detect = P_generator ∘ M（同一物理角点在同一像素成像）。
+    detector_coords = object_points
+    generator_coords = object_points[nearest]
+    detector_center = detector_coords.mean(axis=0)
+    generator_center = generator_coords.mean(axis=0)
+    covariance = (detector_coords - detector_center).T @ (generator_coords - generator_center)
+    u, _s, vt = np.linalg.svd(covariance)
+    rotation_2d = vt.T @ np.diag([1.0, float(np.sign(np.linalg.det(vt @ u.T)))]) @ u.T
+    translation_2d = generator_center - rotation_2d @ detector_center
+    fit_residual = float(
+        np.linalg.norm(detector_coords @ rotation_2d.T + translation_2d - generator_coords, axis=1).max()
+    )
+    if fit_residual > 1e-6 or abs(float(np.linalg.det(rotation_2d)) - 1.0) > 1e-9:
+        raise RuntimeError("示例数据自检失败：检测顺序相对生成顺序的变换不是纯板面内旋转")
+    transform = np.eye(4)
+    transform[:2, :2] = rotation_2d
+    transform[:2, 3] = translation_2d  # 平移在奇次矩阵第 4 列
+    truth = np.eye(4)
+    truth[:3, :3] = cv2.Rodrigues(np.asarray(rvec, np.float64).reshape(3, 1))[0]
+    truth[:3, 3] = np.asarray(tvec, np.float64).ravel()
+    aligned = truth @ transform
+    return cv2.Rodrigues(aligned[:3, :3])[0].reshape(3), aligned[:3, 3]
 
 
 def _pose_sequence(
@@ -171,15 +236,18 @@ def generate_mono_sample_set(
     rng = np.random.default_rng(seed)
     texture = render_board(board, *TEXTURE_SIZE, SQUARE_PX)
     affine = texture_affine(board)
-    views = [
-        SampleView(
-            file_name=f"view_{index:02d}.bmp",
-            image=render_view(texture, affine, camera, rvec, tvec, rng),
-            rvec=rvec,
-            tvec=tvec,
+    views = []
+    for index, (rvec, tvec) in enumerate(_pose_sequence(rng, view_count, board, camera)):
+        image = render_view(texture, affine, camera, rvec, tvec, rng)
+        truth_rvec, truth_tvec = _align_truth_to_detection(image, board, rvec, tvec, camera)
+        views.append(
+            SampleView(
+                file_name=f"view_{index:02d}.bmp",
+                image=image,
+                rvec=truth_rvec,
+                tvec=truth_tvec,
+            )
         )
-        for index, (rvec, tvec) in enumerate(_pose_sequence(rng, view_count, board, camera))
-    ]
     return MonoSampleSet(board, camera, views, seed)
 
 

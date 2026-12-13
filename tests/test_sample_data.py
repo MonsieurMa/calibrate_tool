@@ -42,18 +42,18 @@ def test_mono_sample_views_recover_ground_truth_intrinsics() -> None:
     assert estimated[0, 2] == pytest.approx(width / 2, abs=0.02 * width)
     assert estimated[1, 2] == pytest.approx(height / 2, abs=0.02 * height)
     assert output.rms < 0.5
-    # 每个视图的板位姿也应与真值一致（旋转误差 < 0.5°）。
-    # 棋盘格内角点 9×6 存在 180° 对称，检测器起点可能在对角，
-    # 因此估计位姿允许等于“真值绕板法线转 180°”。
-    for estimated_rvec, view in zip(output.data["rvecs"], sample_set.views, strict=True):
-        truth_rvec = view.rvec
-        relative = cv2.Rodrigues(estimated_rvec)[0].T @ cv2.Rodrigues(truth_rvec)[0]
+    # 每个视图的板位姿应与真值一致：旋转差 < 0.5°、平移差 < 1 mm。
+    # 真值位姿按 detect_board 返回的角点顺序改写（sample_data 内部做对称性配对），估计值应直接吻合。
+    for estimated_rvec, estimated_tvec, view in zip(
+        output.data["rvecs"], output.data["tvecs"], sample_set.views, strict=True
+    ):
+        relative = cv2.Rodrigues(estimated_rvec)[0].T @ cv2.Rodrigues(view.rvec)[0]
 
         def angle(matrix: np.ndarray) -> float:
             return float(np.degrees(np.arccos(np.clip((np.trace(matrix) - 1) / 2, -1, 1))))
 
-        flip = np.diag([-1.0, -1.0, 1.0])
-        assert min(angle(relative), angle(relative @ flip)) < 0.5
+        assert angle(relative) < 0.5
+        assert np.linalg.norm(estimated_tvec.ravel() - view.tvec) < 1.0
 
 
 @pytest.mark.parametrize(
