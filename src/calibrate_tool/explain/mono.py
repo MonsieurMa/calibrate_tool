@@ -55,6 +55,32 @@ def distort_normalized(x: float, y: float, distortion: np.ndarray) -> tuple[floa
     return x_d, y_d, r2
 
 
+def distort_normalized_rational(x: float, y: float, distortion: np.ndarray) -> tuple[float, float, float]:
+    """有理畸变模型（OpenCV 8 值布局 k1 k2 p1 p2 k3 k4 k5 k6）：返回 (x_d, y_d, r²)。"""
+    d = np.asarray(distortion, np.float64).ravel()
+    k1, k2, p1, p2, k3, k4, k5, k6 = (list(d) + [0.0] * 8)[:8]
+    r2 = x * x + y * y
+    numerator = 1.0 + k1 * r2 + k2 * r2**2 + k3 * r2**3
+    denominator = 1.0 + k4 * r2 + k5 * r2**2 + k6 * r2**3
+    radial = numerator / denominator
+    x_d = x * radial + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x)
+    y_d = y * radial + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y
+    return x_d, y_d, r2
+
+
+def distort_normalized_fisheye(x: float, y: float, distortion: np.ndarray) -> tuple[float, float, float]:
+    """鱼眼 θ 多项式模型（k1..k4，OpenCV 约定 x' = θd/r·a）：返回 (x', y', r²)。"""
+    d = np.asarray(distortion, np.float64).ravel()
+    k1, k2, k3, k4 = (list(d) + [0.0] * 4)[:4]
+    r2 = x * x + y * y
+    r = float(np.sqrt(r2))
+    theta = float(np.arctan(r))
+    theta2 = theta * theta
+    theta_d = theta * (1.0 + k1 * theta2 + k2 * theta2**2 + k3 * theta2**3 + k4 * theta2**4)
+    scale = theta_d / r if r > 1e-12 else 1.0
+    return x * scale, y * scale, r2
+
+
 def calibration_process(
     objects: list[np.ndarray],
     images: list[np.ndarray],
@@ -171,17 +197,47 @@ def application_process(result: dict, view_index: int, point: list[float]) -> di
             values={"x": x, "y": y, "depth": camera_point[2]},
         )
     )
-    x_d, y_d, r2 = distort_normalized(x, y, distortion)
-    steps.append(
-        step(
-            "distort",
-            "施加镜头畸变",
-            r"x_d = x(1+k_1r^2+k_2r^4+k_3r^6) + 2p_1xy + p_2(r^2+2x^2)",
-            "径向畸变随 r² 增大，切向畸变来自镜头与传感器不平行。",
-            matrices=[matrix("d", distortion.reshape(1, -1))],
-            values={"r2": r2, "x_distorted": x_d, "y_distorted": y_d},
+    model = str(result.get("distortion_model", DistortionModel.STANDARD_5.value))
+    if model == DistortionModel.FISHEYE.value:
+        x_d, y_d, r2 = distort_normalized_fisheye(x, y, distortion)
+        theta = float(np.arctan(np.sqrt(r2)))
+        theta2 = theta * theta
+        k1, k2, k3, k4 = (list(distortion.ravel()) + [0.0] * 4)[:4]
+        theta_d = theta * (1.0 + k1 * theta2 + k2 * theta2**2 + k3 * theta2**3 + k4 * theta2**4)
+        steps.append(
+            step(
+                "distort",
+                "施加镜头畸变（鱼眼模型）",
+                r"\theta=\arctan r,\ \theta_d=\theta(1+k_1\theta^2+k_2\theta^4+k_3\theta^6+k_4\theta^8),\ x'=\tfrac{\theta_d}{r}a",
+                "鱼眼模型用入射角 θ 的多项式描述投影：归一化坐标按 θ_d/r 缩放（r 是针孔归一化半径）；不含切向项。",
+                matrices=[matrix("d", distortion.reshape(1, -1))],
+                values={"r2": r2, "theta": theta, "theta_d": theta_d, "x_distorted": x_d, "y_distorted": y_d},
+            )
         )
-    )
+    elif model == DistortionModel.RATIONAL_8.value:
+        x_d, y_d, r2 = distort_normalized_rational(x, y, distortion)
+        steps.append(
+            step(
+                "distort",
+                "施加镜头畸变（有理模型）",
+                r"x_d = x\,\frac{1+k_1r^2+k_2r^4+k_3r^6}{1+k_4r^2+k_5r^4+k_6r^6} + 2p_1xy + p_2(r^2+2x^2)",
+                "有理模型在分子、分母各放一组径向多项式，适配强畸变镜头；切向项与标准模型相同。",
+                matrices=[matrix("d", distortion.reshape(1, -1))],
+                values={"r2": r2, "x_distorted": x_d, "y_distorted": y_d},
+            )
+        )
+    else:
+        x_d, y_d, r2 = distort_normalized(x, y, distortion)
+        steps.append(
+            step(
+                "distort",
+                "施加镜头畸变",
+                r"x_d = x(1+k_1r^2+k_2r^4+k_3r^6) + 2p_1xy + p_2(r^2+2x^2)",
+                "径向畸变随 r² 增大，切向畸变来自镜头与传感器不平行。",
+                matrices=[matrix("d", distortion.reshape(1, -1))],
+                values={"r2": r2, "x_distorted": x_d, "y_distorted": y_d},
+            )
+        )
     pixel = [
         camera_matrix[0, 0] * x_d + camera_matrix[0, 1] * y_d + camera_matrix[0, 2],
         camera_matrix[1, 1] * y_d + camera_matrix[1, 2],

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from ...hand_eye import PoseInputConfig, calibrate_hand_eye, parse_pose_text, solve_target_poses
-from ...models import BoardConfig, HandEyeType
+from ...models import BoardConfig, DistortionModel, HandEyeType
 from ...sample_data import generate_hand_eye_sample_set, write_hand_eye_sample_set
 from ...session import utc_now
 from ...web.deps import require_user
@@ -261,7 +261,10 @@ def calibrate_job(app):
                 f"有 {len(samples) - len(objects)} 张图未检测到标定板；位姿与图像必须一一对应，请剔除或重拍"
             )
         progress(0.7, "求解各法兰位姿下的板位姿")
-        rvecs, tvecs = solve_target_poses(objects, images, intrinsics[0], intrinsics[1])
+        rvecs, tvecs = solve_target_poses(
+            objects, images, intrinsics[0], intrinsics[1],
+            intrinsics[2] if intrinsics[2] is not None else DistortionModel.STANDARD_5.value,
+        )
         progress(0.85, "求解手眼矩阵")
         output = calibrate_hand_eye(
             HandEyeType(stored["hand_eye_type"]),

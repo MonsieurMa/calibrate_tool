@@ -142,12 +142,14 @@ def _standard_flags(model: DistortionModel) -> int:
 def calibrate_nine_point(
     image_points: np.ndarray,
     platform_points: np.ndarray,
-    intrinsics: tuple[np.ndarray, np.ndarray] | None = None,
+    intrinsics: tuple[np.ndarray, np.ndarray] | tuple[np.ndarray, np.ndarray, str] | None = None,
 ) -> CalibrationOutput:
     """求解图像坐标 → 平台坐标的单应。
 
-    给定 ``intrinsics=(camera_matrix, distortion)`` 时先把图像点去畸变再解 H（单应对无畸变针孔
-    模型严格成立）；结果记录 ``undistorted=True`` 与所用内参，下游使用链变为“去畸变 → H”。
+    给定 ``intrinsics=(camera_matrix, distortion)`` 或 ``(camera_matrix, distortion, 畸变模型)``
+    时先把图像点去畸变再解 H（单应对无畸变针孔模型严格成立）；鱼眼模型用
+    ``cv2.fisheye.undistortPoints``，其余按标准模型 ``cv2.undistortPoints``。
+    结果记录 ``undistorted=True`` 与所用内参，下游使用链变为“去畸变 → H”。
     """
     image_points = np.asarray(image_points, np.float64).reshape(-1, 2)
     platform_points = np.asarray(platform_points, np.float64).reshape(-1, 2)
@@ -161,9 +163,16 @@ def calibrate_nine_point(
     if intrinsics is not None:
         camera_matrix = np.asarray(intrinsics[0], np.float64)
         distortion = np.asarray(intrinsics[1], np.float64).ravel()
-        fit_points = cv2.undistortPoints(
-            image_points.reshape(-1, 1, 2), camera_matrix, distortion, P=camera_matrix
-        ).reshape(-1, 2)
+        model = intrinsics[2] if len(intrinsics) > 2 else DistortionModel.STANDARD_5.value
+        if model == DistortionModel.FISHEYE.value:
+            fit_points = cv2.fisheye.undistortPoints(
+                image_points.reshape(-1, 1, 2), camera_matrix, distortion.reshape(-1, 1, 1), P=camera_matrix,
+                criteria=(cv2.TERM_CRITERIA_COUNT + cv2.TERM_CRITERIA_EPS, 100, 1e-12),
+            ).reshape(-1, 2)
+        else:
+            fit_points = cv2.undistortPoints(
+                image_points.reshape(-1, 1, 2), camera_matrix, distortion, P=camera_matrix
+            ).reshape(-1, 2)
         extra = {
             "undistorted": True,
             "camera_matrix": camera_matrix,

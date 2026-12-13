@@ -101,7 +101,18 @@ export function intrinsicsFromMatrix(matrix: number[][]): Intrinsics {
   return { fx: matrix[0][0], fy: matrix[1][1], cx: matrix[0][2], cy: matrix[1][2] };
 }
 
-export function projectPoint(k: Intrinsics, distortion: number[], pose: Pose, point: number[]): [number, number] {
+/**
+ * 把板点投影到像素。畸变模型须与标定结果的 distortion_model 一致：
+ * - standard（缺省）/ radial_2 / radial_3 / rational_8：径向 + 切向多项式，有理模型分子分母各一组；
+ * - fisheye：θ 多项式，OpenCV 约定 x' = (θd/r)·a。
+ */
+export function projectPoint(
+  k: Intrinsics,
+  distortion: number[],
+  pose: Pose,
+  point: number[],
+  model: string = "standard_5",
+): [number, number] {
   const rotation = rodrigues(pose.rvec);
   const e = rotation.elements;
   const xc = e[0] * point[0] + e[3] * point[1] + e[6] * point[2] + pose.tvec[0];
@@ -109,9 +120,32 @@ export function projectPoint(k: Intrinsics, distortion: number[], pose: Pose, po
   const zc = e[2] * point[0] + e[5] * point[1] + e[8] * point[2] + pose.tvec[2];
   const x = xc / zc;
   const y = yc / zc;
-  const [k1 = 0, k2 = 0, p1 = 0, p2 = 0, k3 = 0] = distortion;
+  if (model === "fisheye") {
+    const [k1 = 0, k2 = 0, k3 = 0, k4 = 0] = distortion;
+    const r = Math.hypot(x, y);
+    const theta = Math.atan(r);
+    const theta2 = theta * theta;
+    const thetaD = theta * (1 + k1 * theta2 + k2 * theta2 * theta2 + k3 * theta2 ** 3 + k4 * theta2 ** 4);
+    const scale = r > 1e-12 ? thetaD / r : 1;
+    return [k.fx * x * scale + k.cx, k.fy * y * scale + k.cy];
+  }
   const r2 = x * x + y * y;
-  const radial = 1 + k1 * r2 + k2 * r2 * r2 + k3 * r2 * r2 * r2;
+  let radial: number;
+  let p1 = 0;
+  let p2 = 0;
+  if (model === "rational_8") {
+    const [rk1 = 0, rk2 = 0, rp1 = 0, rp2 = 0, rk3 = 0, rk4 = 0, rk5 = 0, rk6 = 0] = distortion;
+    radial =
+      (1 + rk1 * r2 + rk2 * r2 * r2 + rk3 * r2 * r2 * r2) /
+      (1 + rk4 * r2 + rk5 * r2 * r2 + rk6 * r2 * r2 * r2);
+    p1 = rp1;
+    p2 = rp2;
+  } else {
+    const [rk1 = 0, rk2 = 0, rp1 = 0, rp2 = 0, rk3 = 0] = distortion;
+    radial = 1 + rk1 * r2 + rk2 * r2 * r2 + rk3 * r2 * r2 * r2;
+    p1 = rp1;
+    p2 = rp2;
+  }
   const xd = x * radial + 2 * p1 * x * y + p2 * (r2 + 2 * x * x);
   const yd = y * radial + p1 * (r2 + 2 * y * y) + 2 * p2 * x * y;
   return [k.fx * xd + k.cx, k.fy * yd + k.cy];

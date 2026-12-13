@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 
 from .calibration import CalibrationError, CalibrationOutput
-from .models import HandEyeType
+from .models import DistortionModel, HandEyeType
 
 
 ROTATION_FORMATS = {
@@ -89,19 +89,44 @@ def solve_target_poses(
     image_points: Iterable[np.ndarray],
     camera_matrix: np.ndarray,
     distortion: np.ndarray,
+    distortion_model: str = DistortionModel.STANDARD_5.value,
 ) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """逐张求解标定板位姿。鱼眼内参先用 ``cv2.fisheye.undistortPoints`` 去畸变再 PnP。"""
     rvecs: list[np.ndarray] = []
     tvecs: list[np.ndarray] = []
+    fisheye = distortion_model == DistortionModel.FISHEYE.value
     for obj, img in zip(object_points, image_points, strict=True):
+        if fisheye:
+            points = cv2.fisheye.undistortPoints(
+                img.reshape(-1, 1, 2).astype(np.float64),
+                camera_matrix,
+                np.asarray(distortion, np.float64).reshape(-1, 1, 1),
+                P=camera_matrix,
+                criteria=(cv2.TERM_CRITERIA_COUNT + cv2.TERM_CRITERIA_EPS, 100, 1e-12),
+            )
+            coefficients = None
+        else:
+            points = img.reshape(-1, 1, 2).astype(np.float64)
+            coefficients = np.asarray(distortion).ravel()
         ok, rvec, tvec = cv2.solvePnP(
             obj.reshape(-1, 1, 3).astype(np.float64),
-            img.reshape(-1, 1, 2).astype(np.float64),
+            points,
             camera_matrix,
-            np.asarray(distortion).ravel(),
+            coefficients,
             flags=cv2.SOLVEPNP_ITERATIVE,
         )
         if not ok:
             raise CalibrationError("标定板位姿求解失败；请检查内参和图像点")
+        # solvePnP 的默认终止条件可能留下 ~1e-6 mm 级平移残差；LM 精修到机器精度。
+        rvec, tvec = cv2.solvePnPRefineLM(
+            obj.reshape(-1, 1, 3).astype(np.float64),
+            points,
+            camera_matrix,
+            coefficients,
+            rvec,
+            tvec,
+            (cv2.TERM_CRITERIA_COUNT + cv2.TERM_CRITERIA_EPS, 200, 1e-12),
+        )
         rvecs.append(rvec)
         tvecs.append(tvec)
     return rvecs, tvecs

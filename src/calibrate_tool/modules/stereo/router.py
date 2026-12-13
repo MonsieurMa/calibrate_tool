@@ -226,6 +226,15 @@ def calibrate_job(app):
             raise RuntimeError(f"内参来源不可用：{exc}") from exc
         if (left_intrinsics is None) != (right_intrinsics is None):
             raise RuntimeError("左右内参必须同时引用或同时不引用")
+        if left_intrinsics is not None:
+            selected_model = stored["model"]
+            for side, resolved in (("左", left_intrinsics), ("右", right_intrinsics)):
+                referenced_model = resolved[2]
+                if referenced_model is not None and referenced_model != selected_model:
+                    raise RuntimeError(
+                        f"{side}引用内参的畸变模型（{referenced_model}）与本次所选畸变模型（{selected_model}）不一致；"
+                        "请引用相同模型的结果，或更换本次所选模型后重试"
+                    )
         progress(0.75, "求解双目内外参")
         frame_size = next(iter(frame_sizes))
         output = calibrate_stereo(

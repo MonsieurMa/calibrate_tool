@@ -114,14 +114,19 @@ class ResultStore:
         shutil.rmtree(self._dir(user, session_id, result_id))
 
     @staticmethod
-    def read_intrinsics(payload: dict) -> tuple[np.ndarray, np.ndarray]:
-        """从单目结果数据中取 (K, d)；供九点/双目/手眼引用，不需要 import 张氏模块。"""
+    def read_intrinsics(payload: dict) -> tuple[np.ndarray, np.ndarray, str | None]:
+        """从单目结果数据中取 (K, d, 畸变模型)；供九点/双目/手眼引用，不需要 import 张氏模块。"""
         missing = [key for key in ("camera_matrix", "distortion_coefficients") if key not in payload]
         if missing:
             raise ValueError(
                 f"该结果不包含相机内参（{', '.join(missing)}）；请引用张氏标定结果"
             )
-        return np.asarray(payload["camera_matrix"], np.float64), np.asarray(payload["distortion_coefficients"], np.float64).ravel()
+        model = payload.get("distortion_model")
+        return (
+            np.asarray(payload["camera_matrix"], np.float64),
+            np.asarray(payload["distortion_coefficients"], np.float64).ravel(),
+            None if model is None else str(model),
+        )
 
 
 def _store(request: Request) -> ResultStore:

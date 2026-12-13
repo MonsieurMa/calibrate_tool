@@ -144,6 +144,7 @@ function setSceneInfo(scene: THREE.Scene, info: SceneDebugInfo): void {
 export interface MonoSceneParams {
   k: Intrinsics;
   distortion: number[];
+  distortionModel?: string;
   width: number;
   height: number;
   board: BoardSpec;
@@ -296,7 +297,7 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
       for (const [index, corner] of local.entries()) {
         // corner 已经是相机坐标系下的板角点；投影必须使用原始板坐标，不能再叠加一次位姿。
         const boardPoint = boardPoints[index];
-        const [u, v] = projectPoint(params.k, params.distortion, params.pose, [boardPoint.x, boardPoint.y, boardPoint.z]);
+        const [u, v] = projectPoint(params.k, params.distortion, params.pose, [boardPoint.x, boardPoint.y, boardPoint.z], params.distortionModel);
         const onPlane = new THREE.Vector3(
           (u - params.k.cx) * display.scale,
           (v - params.k.cy) * display.scale,
@@ -320,7 +321,7 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
     let pointTrace: SceneDebugInfo["pointTrace"] = null;
     if (params.tracePoint) {
       const boardPoint = new THREE.Vector3(...params.tracePoint).applyMatrix4(rotation);
-      const [u, v] = projectPoint(params.k, params.distortion, params.pose, params.tracePoint);
+      const [u, v] = projectPoint(params.k, params.distortion, params.pose, params.tracePoint, params.distortionModel);
       const pixelPoint = new THREE.Vector3(
         (u - params.k.cx) * display.scale,
         (v - params.k.cy) * display.scale,
@@ -531,6 +532,7 @@ export interface StereoSceneParams {
   rightK: Intrinsics;
   leftDistortion?: number[];
   rightDistortion?: number[];
+  distortionModel?: string;
   width: number;
   height: number;
   rotation: number[][];
@@ -631,12 +633,12 @@ export function stereoScene(params: StereoSceneParams): SceneSetup {
         const rightPoint = corner.clone().applyMatrix4(stereoRotation);
         const [leftU, leftV] = projectPoint(
           params.leftK, params.leftDistortion ?? [0, 0, 0, 0, 0], pose,
-          [boardPoint.x, boardPoint.y, boardPoint.z],
+          [boardPoint.x, boardPoint.y, boardPoint.z], params.distortionModel,
         );
         const [rightU, rightV] = projectPoint(
           params.rightK, params.rightDistortion ?? [0, 0, 0, 0, 0],
           { rvec: [0, 0, 0], tvec: [0, 0, 0] },
-          [rightPoint.x, rightPoint.y, rightPoint.z],
+          [rightPoint.x, rightPoint.y, rightPoint.z], params.distortionModel,
         );
         const leftImage = new THREE.Vector3(
           (leftU - params.leftK.cx) * leftDisplay.scale,
