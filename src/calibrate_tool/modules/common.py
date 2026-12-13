@@ -216,7 +216,8 @@ def parse_intrinsics_text(text: str) -> tuple[np.ndarray, np.ndarray]:
 
 
 def resolve_intrinsics(source: dict | None, results, user, session_id: str):
-    """内参来源 → (K, d)：``none`` 返回 None；``result`` 从结果库读；``manual`` 解析粘贴文本。"""
+    """内参来源 → (K, d, 畸变模型)：``none`` 返回 None；``result`` 从结果库读（含模型）；
+    ``manual`` 解析粘贴文本，系数按调用方所选模型解释（模型返回 None）。"""
     if not source or source.get("kind", "none") == "none":
         return None
     if source["kind"] == "result":
@@ -228,7 +229,8 @@ def resolve_intrinsics(source: dict | None, results, user, session_id: str):
             ) from exc
         return results.read_intrinsics(payload)
     if source["kind"] == "manual":
-        return parse_intrinsics_text(source.get("text", ""))
+        camera_matrix, distortion = parse_intrinsics_text(source.get("text", ""))
+        return camera_matrix, distortion, None
     raise ValueError(f"未知的内参来源：{source.get('kind')}")
 
 
