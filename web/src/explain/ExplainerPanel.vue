@@ -9,7 +9,7 @@ import { useSessionStore } from "../stores/session";
 import { useWorkspaceStore } from "../stores/workspace";
 import Scene3D from "../three/Scene3D.vue";
 import type { ViewPreset } from "../three/opencv";
-import { intrinsicsFromMatrix, proceduralChecker, type BoardSpec, type Pose } from "../three/opencv";
+import { demoImageCanvas, intrinsicsFromMatrix, proceduralChecker, type BoardSpec, type Pose } from "../three/opencv";
 import { DEFAULT_SCENE_LAYERS, handEyeScene, monoScene, ninePointScene, stereoScene, type SceneLayerState, type SceneSetup } from "../three/scenes";
 import ProcessView from "./ProcessView.vue";
 import { PRINCIPLES } from "./principle";
@@ -219,6 +219,14 @@ const sceneSetup = computed<SceneSetup | null>(() => {
     const index = Math.min(viewIndex.value, Math.max(0, (poses?.length ?? 1) - 1));
     const pose = poses ? poseFromArray(poses[index], (data?.tvecs as unknown[])[index]) : demoPose();
     const truth = groundTruth.value?.rvecs ? poseFromArray((groundTruth.value.rvecs as unknown[])[index], (groundTruth.value.tvecs as unknown[])[index]) : null;
+    // 演示模式图像面：按演示 K、畸变、位姿渲染标定板成像；结果模式用真实照片，不动。
+    let demoCanvas: HTMLCanvasElement | null = null;
+    let demoImage: THREE.Texture | null = null;
+    if (!data) {
+      demoCanvas = demoImageCanvas(k, [demoK1.value, 0, 0, 0, 0], pose, boardSpec.value, size[0], size[1]);
+      demoImage = new THREE.CanvasTexture(demoCanvas);
+      demoImage.colorSpace = THREE.SRGBColorSpace;
+    }
     return monoScene({
       k,
       distortion: data?.distortion_coefficients ? (data.distortion_coefficients as number[]) : [demoK1.value, 0, 0, 0, 0],
@@ -229,7 +237,8 @@ const sceneSetup = computed<SceneSetup | null>(() => {
       pose,
       truthPose: truth,
       boardTexture: data ? boardTexture.value : proceduralChecker(boardSpec.value),
-      imageTexture: data ? imageTexture.value : demoImageTexture,
+      imageTexture: data ? imageTexture.value : demoImage,
+      imageCanvas: demoCanvas,
       layers: activeLayers.value,
       poses: poses ? (poses as unknown[]).map((_, index) => poseFromArray((data?.rvecs as unknown[])[index], (data?.tvecs as unknown[])[index])) : [],
       selectedPose: index,

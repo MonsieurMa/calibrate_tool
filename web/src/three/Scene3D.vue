@@ -239,6 +239,8 @@ onBeforeUnmount(() => {
 
 .scene3d__canvas :deep(canvas) {
   display: block;
+  width: 100%;
+  height: 100%;
   border-radius: var(--radius-inputs);
 }
 

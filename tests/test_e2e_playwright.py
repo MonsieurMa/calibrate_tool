@@ -283,6 +283,81 @@ def test_mono_projection_rays_match_opencv_for_distortion_model(live_server, mod
         playwright.stop()
 
 
+def test_3d_canvas_fits_container_on_hidpi(live_server) -> None:
+    """devicePixelRatio=2 时画布 CSS 尺寸必须等于容器，3D 内容不再被放大偏移。"""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    try:
+        playwright = playwright_api.sync_playwright().start()
+        browser = playwright.chromium.launch()
+    except Exception as exc:  # pragma: no cover - 本机无浏览器时跳过
+        pytest.skip(f"未安装 Playwright Chromium：{exc}")
+    context = browser.new_context(viewport={"width": 1680, "height": 950}, device_scale_factor=2)
+    page = context.new_page()
+    try:
+        page.goto(f"http://127.0.0.1:{live_server}/")
+        page.get_by_role("button", name="开始使用").click()
+        page.get_by_test_id("scene3d").wait_for()
+        page.wait_for_function("window.__CALIBRATE_3D_SCENE__?.module === 'mono'", timeout=30_000)
+        size = page.evaluate(
+            """() => {
+              const canvas = document.querySelector('.scene3d__canvas canvas');
+              const container = document.querySelector('.scene3d__canvas');
+              const rect = canvas.getBoundingClientRect();
+              return {w: rect.width, h: rect.height, cw: container.clientWidth, ch: container.clientHeight};
+            }"""
+        )
+        assert abs(size["w"] - size["cw"]) < 1, f"画布宽 {size['w']} 应等于容器宽 {size['cw']}"
+        assert abs(size["h"] - size["ch"]) < 1, f"画布高 {size['h']} 应等于容器高 {size['ch']}"
+    finally:
+        context.close()
+        browser.close()
+        playwright.stop()
+
+
+def test_demo_image_plane_shows_projected_board(live_server) -> None:
+    """演示模式图像面是按 K/畸变/位姿渲染的标定板成像：光线落点附近同时有深色与浅色像素。"""
+    playwright_api = pytest.importorskip("playwright.sync_api")
+    try:
+        playwright = playwright_api.sync_playwright().start()
+        browser = playwright.chromium.launch()
+    except Exception as exc:  # pragma: no cover - 本机无浏览器时跳过
+        pytest.skip(f"未安装 Playwright Chromium：{exc}")
+    page = browser.new_page(viewport={"width": 1680, "height": 950})
+    try:
+        page.goto(f"http://127.0.0.1:{live_server}/")
+        page.get_by_role("button", name="开始使用").click()
+        page.get_by_test_id("scene3d").wait_for()
+        page.wait_for_function(
+            "window.__CALIBRATE_3D_SCENE__?.module === 'mono' "
+            "&& !!window.__CALIBRATE_3D_SCENE__?.imageCanvas "
+            "&& (window.__CALIBRATE_3D_SCENE__?.projectionRays?.length ?? 0) === 4",
+            timeout=30_000,
+        )
+        samples = page.evaluate(
+            """() => {
+              const canvas = window.__CALIBRATE_3D_SCENE__.imageCanvas;
+              const context = canvas.getContext('2d');
+              const rays = window.__CALIBRATE_3D_SCENE__.projectionRays;
+              const values = [];
+              for (const ray of rays) {
+                for (const [dx, dy] of [[-6, -6], [6, -6], [-6, 6], [6, 6]]) {
+                  const x = Math.round(ray.pixel[0] + dx);
+                  const y = Math.round(ray.pixel[1] + dy);
+                  const data = context.getImageData(x, y, 1, 1).data;
+                  values.push(0.299 * data[0] + 0.587 * data[1] + 0.114 * data[2]);
+                }
+              }
+              return values;
+            }"""
+        )
+        assert len(samples) == 16
+        assert min(samples) < 100, f"光线落点附近应有深色像素（最小亮度 {min(samples):.0f}）"
+        assert max(samples) > 200, f"光线落点附近应有浅色像素（最大亮度 {max(samples):.0f}）"
+    finally:
+        browser.close()
+        playwright.stop()
+
+
 def test_3d_labels_collect_on_demand_for_debug(live_server) -> None:
     """默认渲染循环不采集标签调试数据；开启调试开关后才按帧采集。"""
     playwright_api = pytest.importorskip("playwright.sync_api")
@@ -766,6 +841,18 @@ def test_3d_camera_model_has_body_sensor_and_pins(live_server) -> None:
             assert model["body"]["height"] > model["sensor"]["height"] + 2 * model["sensor"]["pinLength"]
             assert 0 < model["sensor"]["gap"] <= model["sensor"]["thickness"]
             assert all(count >= 3 for count in model["pinCount"].values())
+            # 镜头座圆柱与机身同截面；透镜整体在圆柱内；机身前端接圆柱后端。
+            assert model["mount"]["radius"] * 2 == pytest.approx(model["body"]["width"], abs=1e-9)
+            assert model["mount"]["radius"] * 2 == pytest.approx(model["body"]["height"], abs=1e-9)
+            assert model["lens"]["radius"] < model["mount"]["radius"]
+            assert model["lens"]["z"] - model["lens"]["halfThickness"] >= model["mount"]["zBack"]
+            assert model["lens"]["z"] + model["lens"]["halfThickness"] <= model["mount"]["zFront"]
+            assert model["body"]["zFront"] == pytest.approx(model["mount"]["zBack"], abs=1e-9)
+            # 感光面与等效像平面关于光心对称；焦点按薄透镜公式落在机身之外。
+            assert model["sensor"]["z"] == pytest.approx(-model["imagePlaneZ"], abs=1e-9)
+            assert 0 < model["focalLength"] < model["imagePlaneZ"]
+            assert model["body"]["zBack"] < -model["focalLength"]
+            assert model["mount"]["zFront"] - model["body"]["zBack"] < 1.3 * model["imagePlaneZ"] + 0.3 * model["scale"]
 
         page.get_by_role("switch", name="相机本体").click()
         page.wait_for_function("window.__CALIBRATE_3D_SCENE__?.hasCameraBody === false", timeout=30_000)
