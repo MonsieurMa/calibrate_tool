@@ -37,8 +37,8 @@ const viewIndex = ref(0);
 const scene3dRef = ref<InstanceType<typeof Scene3D> | null>(null);
 const demoFx = ref(1216);
 const demoK1 = ref(-0.25);
-const demoTiltX = ref(22);
-const demoTiltY = ref(28);
+const demoTiltX = ref(0);
+const demoTiltY = ref(0);
 const note = ref("");
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
