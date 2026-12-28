@@ -350,8 +350,11 @@ export function makeCameraModel(
   const focalLength = (imagePlaneZ * usedObjectDistance) / (usedObjectDistance + imagePlaneZ);
 
   // 长方体机身 + 同直径镜头座圆柱，比例取自相机图纸（机身长 42、镜头座长 12、截面 29）。
+  // 机身再缩短 1/3：后端位置不动（仍包住传感器），圆柱向后延长到机身新前端，总长不变。
   const bodyLength = 0.875 * (imagePlaneZ + 0.16 * scale);
   const mountLength = (bodyLength * 12) / 42;
+  const boxLength = bodyLength * (2 / 3);
+  const mountSpan = mountLength + bodyLength / 3;
   const bodySide = (bodyLength * 29) / 42;
   const mountRadius = bodySide / 2;
 
@@ -394,12 +397,15 @@ export function makeCameraModel(
   });
   const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x9fd0ff, transparent: true, opacity: 0.78 });
 
-  // 镜头座圆柱：沿光轴 z 从 -m/2 到 +m/2，直径等于机身截面边长；边线只画两端圆口（阈值 30°）。
-  const mountGeometry = new THREE.CylinderGeometry(mountRadius, mountRadius, mountLength, 48);
+  // 镜头座圆柱：前端不动，向后延长到机身新前端；直径等于机身截面边长；边线只画两端圆口（阈值 30°）。
+  const bodyZFront = -(mountLength / 2 + bodyLength / 3);
+  const mountGeometry = new THREE.CylinderGeometry(mountRadius, mountRadius, mountSpan, 48);
   mountGeometry.rotateX(Math.PI / 2);
   const mount = new THREE.Mesh(mountGeometry, bodyMaterial);
+  mount.position.z = (mountLength / 2 + bodyZFront) / 2;
   mount.renderOrder = 4;
   const mountEdges = new THREE.LineSegments(new THREE.EdgesGeometry(mountGeometry, 30), edgeMaterial);
+  mountEdges.position.z = mount.position.z;
   mountEdges.renderOrder = 5;
 
   // 感光面在 z=-F，与等效像平面关于光心对称；芯片在感光面之后再留 gap。
@@ -517,12 +523,11 @@ export function makeCameraModel(
   pinMesh.instanceMatrix.needsUpdate = true;
   sensorGroup.add(chip, photosensitive, pinMesh);
 
-  // 方形机身：从圆柱后端向后延伸，包住感光传感器；边线只画长方体棱线（阈值 30°）。
-  const bodyZFront = -mountLength / 2;
+  // 方形机身：从延长后的圆柱后端向后延伸，包住感光传感器；边线只画长方体棱线（阈值 30°）。
   const bodyZBack = -(mountLength / 2 + bodyLength);
   const bodyGroup = new THREE.Group();
   bodyGroup.name = "bodyGroup";
-  const bodyGeometry = new THREE.BoxGeometry(bodySide, bodySide, bodyLength);
+  const bodyGeometry = new THREE.BoxGeometry(bodySide, bodySide, boxLength);
   const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
   body.position.z = (bodyZFront + bodyZBack) / 2;
   body.renderOrder = 4;
@@ -543,7 +548,7 @@ export function makeCameraModel(
       pinLength,
     },
     imagePlaneZ,
-    mount: { radius: mountRadius, zFront: mountLength / 2, zBack: -mountLength / 2 },
+    mount: { radius: mountRadius, zFront: mountLength / 2, zBack: bodyZFront },
     focalLength,
     scale,
     pinCount,
