@@ -3,6 +3,7 @@ import type { CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
   PALETTE,
+  INTERSECTION_MARKER_RADIUS,
   applyViewPreset,
   type BoardSpec,
   type Intrinsics,
@@ -195,7 +196,7 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
       }
       const principal = new THREE.Vector3(0, 0, display.fx);
       const principalMarker = new THREE.Mesh(
-        new THREE.SphereGeometry(Math.max(4, display.fx * 0.03), 12, 12),
+        new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 12, 12),
         new THREE.MeshBasicMaterial({ color: PALETTE.coral }),
       );
       principalMarker.position.copy(principal);
@@ -312,7 +313,7 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
         });
         root.add(line([corner, onPlane], PALETTE.primary, false, 0.8));
         const imageHit = new THREE.Mesh(
-          new THREE.SphereGeometry(Math.max(2, depth * 0.006), 12, 12),
+          new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 12, 12),
           new THREE.MeshBasicMaterial({ color: PALETTE.primary, transparent: true, opacity: 0.85 }),
         );
         imageHit.position.copy(onPlane);
@@ -329,9 +330,9 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
         (v - params.k.cy) * display.scale,
         params.k.fx * display.scale,
       );
-      const marker = new THREE.Mesh(new THREE.SphereGeometry(8 / 3, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
+      const marker = new THREE.Mesh(new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
       marker.position.copy(boardPoint);
-      const marker2 = new THREE.Mesh(new THREE.SphereGeometry(7 / 3, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.primary }));
+      const marker2 = new THREE.Mesh(new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.primary }));
       marker2.position.copy(pixelPoint);
       root.add(marker, marker2, line([boardPoint, pixelPoint], PALETTE.coral, false, 0.9), line([pixelPoint, new THREE.Vector3(0, 0, 0)], PALETTE.mint, true, 0.8));
       pointTrace = { from: "板点", to: "像素点", point: params.tracePoint };
@@ -449,12 +450,12 @@ export function ninePointScene(params: NineSceneParams): SceneSetup {
     params.imagePoints.forEach((point, index) => {
       const image = toImage(point[0], point[1]);
       const target = params.platformPoints[index];
-      const marker = new THREE.Mesh(new THREE.SphereGeometry(4, 12, 12), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
+      const marker = new THREE.Mesh(new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 12, 12), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
       marker.position.copy(image);
       if (layers.imagePlanes) group.add(marker, ...(layers.labels ? [labelAt(`${index + 1}`, image, 14)] : []));
       if (target) {
         const plat = toPlatform(target[0], target[1]);
-        const marker2 = new THREE.Mesh(new THREE.SphereGeometry(4, 12, 12), new THREE.MeshBasicMaterial({ color: PALETTE.mint }));
+        const marker2 = new THREE.Mesh(new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 12, 12), new THREE.MeshBasicMaterial({ color: PALETTE.mint }));
         marker2.position.copy(plat);
         group.add(marker2, ...(layers.labels ? [labelAt(`${index + 1}`, plat, 14)] : []), line([image, plat], PALETTE.primary, false, 0.45));
       }
@@ -491,7 +492,7 @@ export function ninePointScene(params: NineSceneParams): SceneSetup {
       const mappedX = (h[0][0] * params.tracePixel[0] + h[0][1] * params.tracePixel[1] + h[0][2]) / denominator;
       const mappedY = (h[1][0] * params.tracePixel[0] + h[1][1] * params.tracePixel[1] + h[1][2]) / denominator;
       const platformPoint = toPlatform(mappedX, mappedY);
-      const marker = new THREE.Mesh(new THREE.SphereGeometry(7, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
+      const marker = new THREE.Mesh(new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
       marker.position.copy(platformPoint);
       group.add(marker, line([image, platformPoint], PALETTE.coral, false, 0.9));
       pointTrace = { from: "像素点", to: "平台点", point: [mappedX, mappedY, 0] };
@@ -664,7 +665,7 @@ export function stereoScene(params: StereoSceneParams): SceneSetup {
         }
         for (const image of [leftImage, rightImage]) {
           const marker = new THREE.Mesh(
-            new THREE.SphereGeometry(selected ? 7 : 4, 10, 10),
+            new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 10, 10),
             new THREE.MeshBasicMaterial({ color: selected ? PALETTE.coral : PALETTE.primary }),
           );
           marker.position.copy(image);
@@ -829,7 +830,7 @@ export function handEyeScene(params: HandEyeSceneParams): SceneSetup {
       // tracePoint 本身就是相机坐标系下的点；cameraMatrix 已是 OpenCV 相机系 → 基座系。
       const cameraPoint = new THREE.Vector3(...params.tracePoint);
       const basePoint = cameraPoint.clone().applyMatrix4(cameraMatrix);
-      group.add(line([cameraPoint, basePoint], PALETTE.coral, false, 0.9), new THREE.Mesh(new THREE.SphereGeometry(8, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral })).translateX(basePoint.x).translateY(basePoint.y).translateZ(basePoint.z));
+      group.add(line([cameraPoint, basePoint], PALETTE.coral, false, 0.9), new THREE.Mesh(new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral })).translateX(basePoint.x).translateY(basePoint.y).translateZ(basePoint.z));
       pointTrace = { from: "相机点", to: "基座点", point: params.tracePoint };
     }
     const opticalAxis: OpticalAxis | undefined = selectedCameraMatrix
