@@ -313,6 +313,7 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
       pointTrace = { from: "板点", to: "像素点", point: params.tracePoint };
     }
     // 物距 u、像距 v、焦距 f：沿光轴的三段细双头箭头（只标后方像距/焦距），满足 1/f = 1/u + 1/v。
+    // 标签用引线引出：v 引到线上方、f 引到线下方（两者中点接近，上下分开避免重叠），u 引到上方。
     if (layers.labels) {
       const info = cameraModel.userData.cameraModel;
       const objectDistanceZ = Math.max(1, params.pose.tvec[2]);
@@ -322,14 +323,15 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
       axisSegment(0, objectDistanceZ);
       axisSegment(0, -display.fx);
       axisSegment(0, -info.focalLength);
-      const distanceLabel = (text: string, midZ: number): void => {
+      const leaderLabel = (text: string, midZ: number, localY: number): void => {
+        root.add(line([new THREE.Vector3(0, 0, midZ), new THREE.Vector3(0, localY, midZ)], 0x9aa4b5, false, 0.6));
         const label = screenLabel(text, "#3d4451", 0.032);
-        label.position.set(14, 0, midZ);
+        label.position.set(0, localY, midZ);
         root.add(label);
       };
-      distanceLabel("u", objectDistanceZ / 2);
-      distanceLabel("v", -display.fx / 2);
-      distanceLabel("f", -info.focalLength / 2);
+      leaderLabel("u", objectDistanceZ / 2, -26);
+      leaderLabel("v", -display.fx / 2, -30);
+      leaderLabel("f", -info.focalLength / 2, 30);
     }
     setSceneInfo(scene, {
       module: "mono",

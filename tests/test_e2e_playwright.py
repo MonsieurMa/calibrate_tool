@@ -624,7 +624,6 @@ def test_3d_result_labels_render_without_hiding(live_server) -> None:
             for style in label_styles
         ), "普通 3D 标签应使用浅灰；真值、焦点和红/绿/蓝轴标签使用对应颜色"
         assert all(style["visibility"] != "hidden" for style in label_styles), "3D 标签不应隐藏"
-        styles_by_text = {style["text"]: style for style in label_styles}
         expected_axis_labels = {
             "X_c": "rgb(169, 50, 50)",
             "Y_c": "rgb(46, 125, 50)",
@@ -635,8 +634,9 @@ def test_3d_result_labels_render_without_hiding(live_server) -> None:
             "v": "rgb(46, 125, 50)",
         }
         for text, color in expected_axis_labels.items():
-            assert text in styles_by_text, f"缺少坐标系轴标签：{text}"
-            assert styles_by_text[text]["color"] == color, f"{text} 标签颜色应为 {color}，实际 {styles_by_text[text]['color']}"
+            # 物距/像距标签（u/v）与轴标签同名：按“存在该文本且颜色为轴色”的标签判定。
+            axis_styles = [style for style in label_styles if style["text"] == text and style["color"] == color]
+            assert axis_styles, f"缺少坐标系轴标签 {text}（颜色应为 {color}）"
     finally:
         browser.close()
         playwright.stop()
