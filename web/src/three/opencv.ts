@@ -292,10 +292,13 @@ export function textSprite(text: string, color: string): CSS2DObject {
 }
 
 /** 屏幕空间恒定字号的标签：场景远近变化时文字大小不变。 */
-export function screenLabel(text: string, color = "#3d4451", scale = 0.04): CSS2DObject {
+export function screenLabel(text: string, color = "#3d4451", scale = 0.04, opacity = 0.82): CSS2DObject {
   const label = textSprite(text, color);
   const inner = label.element.firstElementChild as HTMLElement | null;
-  if (inner) inner.style.fontSize = `${Math.round(Math.max(12, Math.min(15, scale * 400)))}px`;
+  if (inner) {
+    inner.style.fontSize = `${Math.round(Math.max(12, Math.min(15, scale * 400)))}px`;
+    inner.style.opacity = String(opacity);
+  }
   return label;
 }
 
@@ -413,7 +416,7 @@ export function makeCameraModel(
   );
   frontFocus.position.z = focalLength;
   if (showLabels) {
-    const frontFocusLabel = screenLabel("F（前焦点）", "#4ecdc4", 0.032);
+    const frontFocusLabel = screenLabel("F（前焦点）", "#4ecdc4", 0.032, 1);
     frontFocusLabel.position.set(0, markerRadius * 3 + 10, 0);
     frontFocus.add(frontFocusLabel);
   }
@@ -423,7 +426,7 @@ export function makeCameraModel(
   );
   backFocus.position.z = -focalLength;
   if (showLabels) {
-    const backFocusLabel = screenLabel("F′（后焦点）", "#ff6b6b", 0.032);
+    const backFocusLabel = screenLabel("F′（后焦点）", "#ff6b6b", 0.032, 1);
     backFocusLabel.position.set(0, markerRadius * 3 + 10, 0);
     backFocus.add(backFocusLabel);
   }

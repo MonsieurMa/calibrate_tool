@@ -303,8 +303,16 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
       );
       const marker = new THREE.Mesh(new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
       marker.position.copy(boardPoint);
-      const marker2 = new THREE.Mesh(new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.primary }));
+      const marker2 = new THREE.Mesh(new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
       marker2.position.copy(pixelPoint);
+      if (layers.labels) {
+        const boardLabel = screenLabel("P", "#a93232", 0.032);
+        boardLabel.position.set(0, 10, 0);
+        marker.add(boardLabel);
+        const pixelLabel = screenLabel("P′", "#a93232", 0.032);
+        pixelLabel.position.set(0, 10, 0);
+        marker2.add(pixelLabel);
+      }
       root.add(marker, marker2, line([boardPoint, pixelPoint], PALETTE.coral, false, 0.9), line([pixelPoint, new THREE.Vector3(0, 0, 0)], PALETTE.mint, true, 0.8));
       pointTrace = { from: "板点", to: "像素点", point: params.tracePoint };
     }
