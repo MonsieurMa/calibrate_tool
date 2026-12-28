@@ -186,7 +186,7 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
         pixelFrame.position.set(-display.cx, -display.cy, display.fx);
         root.add(pixelFrame);
       }
-      if (layers.labels) root.add(frameLabel("像素坐标系 O-uv", new THREE.Vector3(-display.cx, -display.cy - 55, display.fx), 30));
+      if (layers.labels) root.add(frameLabel("像素坐标系 O-uv", new THREE.Vector3(-display.cx, -display.cy - 27, display.fx), 30));
       const imageFrame = coordinateFrame("图像坐标系", pixelAxisSize * 0.8, layers);
       if (imageFrame) {
         imageFrame.position.set(0, 0, display.fx);
