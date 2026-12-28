@@ -337,11 +337,11 @@ export function doubleHeadedArrow(start: THREE.Vector3, end: THREE.Vector3, colo
   if (length < 1e-6) return group;
   direction.normalize();
   const shaft = new THREE.Mesh(
-    new THREE.TubeGeometry(new THREE.LineCurve3(start, end), 8, 0.9, 8),
+    new THREE.TubeGeometry(new THREE.LineCurve3(start, end), 8, 0.45, 8),
     new THREE.MeshBasicMaterial({ color }),
   );
-  const headHeight = 9;
-  const headGeometry = new THREE.ConeGeometry(2, headHeight, 12);
+  const headHeight = 4.5;
+  const headGeometry = new THREE.ConeGeometry(1, headHeight, 12);
   const headEnd = new THREE.Mesh(headGeometry, new THREE.MeshBasicMaterial({ color }));
   headEnd.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
   headEnd.position.copy(end).addScaledVector(direction, -headHeight * 0.45);

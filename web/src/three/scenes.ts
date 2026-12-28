@@ -318,6 +318,8 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
       const info = cameraModel.userData.cameraModel;
       const objectDistanceZ = Math.max(1, params.pose.tvec[2]);
       const annotationGray = 0x9aa4b5;
+      // 偏移量不超过芯片高度的一半（u/v 错开避免重叠）。
+      const halfChip = info.sensor.height / 2;
       const dimension = (z0: number, z1: number, offsetY: number, text: string): void => {
         root.add(doubleHeadedArrow(new THREE.Vector3(0, offsetY, z0), new THREE.Vector3(0, offsetY, z1), annotationGray));
         root.add(line([new THREE.Vector3(0, 0, z0), new THREE.Vector3(0, offsetY, z0)], annotationGray, false, 0.5));
@@ -326,9 +328,9 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
         label.position.set(0, offsetY + (offsetY < 0 ? -9 : 9), (z0 + z1) / 2);
         root.add(label);
       };
-      dimension(0, objectDistanceZ, -44, "u");
-      dimension(0, -display.fx, -30, "v");
-      dimension(0, -info.focalLength, 30, "f");
+      dimension(0, objectDistanceZ, -halfChip, "u");
+      dimension(0, -display.fx, -halfChip * 0.75, "v");
+      dimension(0, -info.focalLength, halfChip, "f");
     }
     setSceneInfo(scene, {
       module: "mono",
