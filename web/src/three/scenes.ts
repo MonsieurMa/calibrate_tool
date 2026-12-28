@@ -312,7 +312,7 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
         });
         root.add(line([corner, onPlane], PALETTE.primary, false, 0.8));
         const imageHit = new THREE.Mesh(
-          new THREE.SphereGeometry(Math.max(6, depth * 0.018), 12, 12),
+          new THREE.SphereGeometry(Math.max(2, depth * 0.006), 12, 12),
           new THREE.MeshBasicMaterial({ color: PALETTE.primary, transparent: true, opacity: 0.85 }),
         );
         imageHit.position.copy(onPlane);
@@ -329,9 +329,9 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
         (v - params.k.cy) * display.scale,
         params.k.fx * display.scale,
       );
-      const marker = new THREE.Mesh(new THREE.SphereGeometry(8, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
+      const marker = new THREE.Mesh(new THREE.SphereGeometry(8 / 3, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
       marker.position.copy(boardPoint);
-      const marker2 = new THREE.Mesh(new THREE.SphereGeometry(7, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.primary }));
+      const marker2 = new THREE.Mesh(new THREE.SphereGeometry(7 / 3, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.primary }));
       marker2.position.copy(pixelPoint);
       root.add(marker, marker2, line([boardPoint, pixelPoint], PALETTE.coral, false, 0.9), line([pixelPoint, new THREE.Vector3(0, 0, 0)], PALETTE.mint, true, 0.8));
       pointTrace = { from: "板点", to: "像素点", point: params.tracePoint };
