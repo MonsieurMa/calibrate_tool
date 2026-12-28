@@ -11,8 +11,8 @@ export const PALETTE = {
   base: 0xe0e5ec,
 };
 
-/** 所有“线与面相交”标记小球的统一半径（显示单位）：射线∩像平面、追踪示例点、主点、角点极线交点等。 */
-export const INTERSECTION_MARKER_RADIUS = 2.4;
+/** 所有“线与面相交”标记小球的最小半径（显示单位）：追踪示例点、对应点、主点、角点极线交点等。 */
+export const INTERSECTION_MARKER_RADIUS = 1;
 
 export interface BoardSpec {
   kind: "chessboard" | "circles" | "charuco";

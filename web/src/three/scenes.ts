@@ -283,12 +283,6 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
           pixel: [u, v],
         });
         root.add(line([corner, onPlane], PALETTE.primary, false, 0.8));
-        const imageHit = new THREE.Mesh(
-          new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 12, 12),
-          new THREE.MeshBasicMaterial({ color: PALETTE.primary, transparent: true, opacity: 0.85 }),
-        );
-        imageHit.position.copy(onPlane);
-        root.add(imageHit);
         root.add(line([onPlane, new THREE.Vector3(0, 0, 0)], PALETTE.coral, true, 0.6));
       }
     }
