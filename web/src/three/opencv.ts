@@ -366,6 +366,7 @@ export function makeCameraModel(
   far: number,
   sensorImageTexture?: THREE.Texture | null,
   objectDistance?: number,
+  showLabels = false,
 ): THREE.Group {
   const group = new THREE.Group();
   group.add(makeFrustum(k, width, height, far));
@@ -441,17 +442,21 @@ export function makeCameraModel(
     new THREE.MeshBasicMaterial({ color: PALETTE.mint }),
   );
   frontFocus.position.z = focalLength;
-  const frontFocusLabel = screenLabel("F（前焦点）", "#4ecdc4", 0.03);
-  frontFocusLabel.position.set(0, markerRadius * 3 + 10, 0);
-  frontFocus.add(frontFocusLabel);
+  if (showLabels) {
+    const frontFocusLabel = screenLabel("F（前焦点）", "#4ecdc4", 0.032);
+    frontFocusLabel.position.set(0, markerRadius * 3 + 10, 0);
+    frontFocus.add(frontFocusLabel);
+  }
   const backFocus = new THREE.Mesh(
     new THREE.SphereGeometry(markerRadius, 12, 12),
     new THREE.MeshBasicMaterial({ color: PALETTE.coral }),
   );
   backFocus.position.z = -focalLength;
-  const backFocusLabel = screenLabel("F′（后焦点）", "#ff6b6b", 0.03);
-  backFocusLabel.position.set(0, markerRadius * 3 + 10, 0);
-  backFocus.add(backFocusLabel);
+  if (showLabels) {
+    const backFocusLabel = screenLabel("F′（后焦点）", "#ff6b6b", 0.032);
+    backFocusLabel.position.set(0, markerRadius * 3 + 10, 0);
+    backFocus.add(backFocusLabel);
+  }
   // 感光面上放“倒像”：与前方等效像平面相比旋转 180°；没有真实/示例图时才退化为浅色膜。
   const invertedTexture = sensorImageTexture ? sensorImageTexture.clone() : null;
   if (invertedTexture) {

@@ -176,7 +176,7 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
     const cameraAxisSize = THREE.MathUtils.clamp(depth * 0.6, 160, 360);
     const cameraFrame = coordinateFrame("相机坐标系", cameraAxisSize, layers);
     if (cameraFrame) root.add(cameraFrame);
-    const cameraModel = makeCameraModel(display, display.width, display.height, display.fx, params.imageTexture ?? null, depth);
+    const cameraModel = makeCameraModel(display, display.width, display.height, display.fx, params.imageTexture ?? null, depth, layers.labels);
     if (layers.cameras) root.add(cameraModel);
     if (layers.labels) root.add(frameLabel("相机坐标系 O_c", new THREE.Vector3(0, cameraAxisSize * 1.15, 0), 34));
     if (layers.imagePlanes) {
@@ -396,6 +396,7 @@ export function ninePointScene(params: NineSceneParams): SceneSetup {
       Math.max(180, planeW * 0.22),
       params.imageTexture ?? null,
       Math.max(180, planeW * 0.22),
+      layers.labels,
     );
     if (layers.cameras) cameraPivot.add(cameraModel);
     const cameraFrame = coordinateFrame("相机坐标系", 54, layers);
@@ -561,7 +562,7 @@ export function stereoScene(params: StereoSceneParams): SceneSetup {
     const depth = Math.max(1, params.pose?.tvec[2] ?? 500);
     const leftDisplay = displayIntrinsics(params.leftK, params.width, params.height, depth);
     const rightDisplay = scaleIntrinsics(params.rightK, params.width, params.height, leftDisplay.scale);
-    const leftCameraModel = makeCameraModel(leftDisplay, leftDisplay.width, leftDisplay.height, leftDisplay.fx, params.leftTexture ?? null, depth);
+    const leftCameraModel = makeCameraModel(leftDisplay, leftDisplay.width, leftDisplay.height, leftDisplay.fx, params.leftTexture ?? null, depth, layers.labels);
     if (layers.cameras) root.add(leftCameraModel);
     const leftFrame = coordinateFrame("左相机坐标系", 60, layers);
     if (leftFrame) root.add(leftFrame);
@@ -593,7 +594,7 @@ export function stereoScene(params: StereoSceneParams): SceneSetup {
     rightPivot.matrixAutoUpdate = true;
     const rightFrame = coordinateFrame("右相机坐标系", 60, layers);
     if (rightFrame) rightPivot.add(rightFrame);
-    const rightCameraModel = makeCameraModel(rightDisplay, rightDisplay.width, rightDisplay.height, rightDisplay.fx, params.rightTexture ?? null, depth);
+    const rightCameraModel = makeCameraModel(rightDisplay, rightDisplay.width, rightDisplay.height, rightDisplay.fx, params.rightTexture ?? null, depth, layers.labels);
     if (layers.cameras) rightPivot.add(rightCameraModel);
     if (layers.imagePlanes) {
       const rightPlane = makeImagePlane(rightDisplay, rightDisplay.width, rightDisplay.height, params.rightTexture ?? null, 0.38);
@@ -774,7 +775,7 @@ export function handEyeScene(params: HandEyeSceneParams): SceneSetup {
       const cv = opencvGroup();
       const cameraFrame = coordinateFrame("相机坐标系", 30, layers);
       if (cameraFrame) cv.add(cameraFrame);
-      const cameraModel = makeCameraModel(display, display.width, display.height, display.fx, params.imageTexture ?? null, handEyeDepth);
+      const cameraModel = makeCameraModel(display, display.width, display.height, display.fx, params.imageTexture ?? null, handEyeDepth, layers.labels);
       if (layers.cameras) cv.add(cameraModel);
       if (index === (params.selectedPose ?? 0)) selectedCameraModelInfo.value = cameraModel.userData.cameraModel;
       if (layers.imagePlanes && index === (params.selectedPose ?? 0)) {
@@ -804,7 +805,7 @@ export function handEyeScene(params: HandEyeSceneParams): SceneSetup {
       if (index === (params.selectedPose ?? 0)) {
         points.push(...imagePlaneCorners(display, display.width, display.height).map((corner) => corner.clone().applyMatrix4(cameraMatrix)));
       }
-      if (index === 0) {
+      if (index === 0 && layers.labels) {
         group.add(frameLabel("法兰坐标系", new THREE.Vector3(robot.translation[0], robot.translation[1], robot.translation[2]).add(new THREE.Vector3(0, 55, 0)), 26));
         group.add(
           frameLabel(

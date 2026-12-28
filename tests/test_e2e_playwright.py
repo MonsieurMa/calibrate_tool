@@ -864,6 +864,12 @@ def test_3d_camera_model_has_body_sensor_and_pins(live_server) -> None:
         assert any("F（前焦点）" in text for text in texts), "3D 应标出前焦点 F"
         assert any("F′（后焦点）" in text for text in texts), "3D 应标出后焦点 F′"
 
+        # 焦点标签与所有标签一样受「标签」图层开关管理：关闭后消失，打开后恢复。
+        page.get_by_role("switch", name="标签").click()
+        page.wait_for_function("window.__CALIBRATE_3D_LABELS__?.length === 0", timeout=30_000)
+        page.get_by_role("switch", name="标签").click()
+        page.wait_for_function("window.__CALIBRATE_3D_LABELS__?.length > 0", timeout=30_000)
+
         page.get_by_role("switch", name="相机本体").click()
         page.wait_for_function("window.__CALIBRATE_3D_SCENE__?.hasCameraBody === false", timeout=30_000)
         page.get_by_role("switch", name="相机本体").click()
