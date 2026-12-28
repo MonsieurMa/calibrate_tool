@@ -328,9 +328,9 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
         label.position.set(0, offsetY + (offsetY < 0 ? -9 : 9), (z0 + z1) / 2);
         root.add(label);
       };
-      dimension(0, objectDistanceZ, -halfChip, "u");
-      dimension(0, -display.fx, -halfChip * 0.75, "v");
-      dimension(0, -info.focalLength, halfChip, "f");
+      dimension(0, objectDistanceZ, -display.height * 1.2, "物距u");
+      dimension(0, -display.fx, -halfChip * 0.75, "像距v");
+      dimension(0, -info.focalLength, halfChip, "焦距f");
     }
     setSceneInfo(scene, {
       module: "mono",
