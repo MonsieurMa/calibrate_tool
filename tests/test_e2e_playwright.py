@@ -616,12 +616,13 @@ def test_3d_result_labels_render_without_hiding(live_server) -> None:
             in (
                 "rgb(154, 164, 181)",
                 "rgb(78, 205, 196)",
+                "rgb(255, 107, 107)",
                 "rgb(169, 50, 50)",
                 "rgb(46, 125, 50)",
                 "rgb(31, 78, 140)",
             )
             for style in label_styles
-        ), "普通 3D 标签应使用浅灰；真值和红/绿/蓝轴标签使用对应颜色"
+        ), "普通 3D 标签应使用浅灰；真值、焦点和红/绿/蓝轴标签使用对应颜色"
         assert all(style["visibility"] != "hidden" for style in label_styles), "3D 标签不应隐藏"
         styles_by_text = {style["text"]: style for style in label_styles}
         expected_axis_labels = {
@@ -853,6 +854,15 @@ def test_3d_camera_model_has_body_sensor_and_pins(live_server) -> None:
             assert 0 < model["focalLength"] < model["imagePlaneZ"]
             assert model["body"]["zBack"] < -model["focalLength"]
             assert model["mount"]["zFront"] - model["body"]["zBack"] < 1.3 * model["imagePlaneZ"] + 0.3 * model["scale"]
+
+        # 前/后焦点带规范记号标签（F 与 F′），跟随相机本体显示。
+        page.wait_for_function(
+            "Array.isArray(window.__CALIBRATE_3D_LABELS__) && window.__CALIBRATE_3D_LABELS__.length > 0",
+            timeout=30_000,
+        )
+        texts = page.evaluate("window.__CALIBRATE_3D_LABELS__.map((label) => label.text)")
+        assert any("F（前焦点）" in text for text in texts), "3D 应标出前焦点 F"
+        assert any("F′（后焦点）" in text for text in texts), "3D 应标出后焦点 F′"
 
         page.get_by_role("switch", name="相机本体").click()
         page.wait_for_function("window.__CALIBRATE_3D_SCENE__?.hasCameraBody === false", timeout=30_000)
