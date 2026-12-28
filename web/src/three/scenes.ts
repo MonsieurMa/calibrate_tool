@@ -3,6 +3,7 @@ import type { CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
 import type { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
   PALETTE,
+  INTERSECTION_MARKER_RADIUS,
   applyViewPreset,
   type BoardSpec,
   type Intrinsics,
@@ -25,7 +26,7 @@ import {
   projectPoint,
   scaleIntrinsics,
   screenLabel,
-  transformArrow,
+  doubleHeadedArrow,
   type OpticalAxis,
   type ViewPreset,
 } from "./opencv";
@@ -54,7 +55,6 @@ export interface SceneLayerState {
   rectification: boolean;
   platformGrid: boolean;
   labels: boolean;
-  transforms: boolean;
 }
 
 export const DEFAULT_SCENE_LAYERS: SceneLayerState = {
@@ -67,7 +67,6 @@ export const DEFAULT_SCENE_LAYERS: SceneLayerState = {
   rectification: true,
   platformGrid: true,
   labels: true,
-  transforms: true,
 };
 
 export interface SceneDebugInfo {
@@ -78,6 +77,7 @@ export interface SceneDebugInfo {
   cameraModel?: CameraModelInfo;
   pointTrace: { from: string; to: string; point: [number, number, number] } | null;
   projectionRays?: { board: [number, number, number]; image: [number, number, number]; pixel: [number, number] }[];
+  imageCanvas?: HTMLCanvasElement | null;
 }
 
 function pivot(matrix: THREE.Matrix4): THREE.Group {
@@ -152,6 +152,7 @@ export interface MonoSceneParams {
   truthPose?: Pose | null;
   boardTexture?: THREE.Texture | null;
   imageTexture?: THREE.Texture | null;
+  imageCanvas?: HTMLCanvasElement | null;
   showRays?: boolean;
   layers?: Partial<SceneLayerState>;
   poses?: Pose[];
@@ -171,10 +172,10 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
     const sameWorld =
       worldPose.rvec.every((value, index) => Math.abs(value - params.pose.rvec[index]) < 1e-9) &&
       worldPose.tvec.every((value, index) => Math.abs(value - params.pose.tvec[index]) < 1e-9);
-    const cameraAxisSize = THREE.MathUtils.clamp(depth * 0.6, 160, 360);
+    const cameraAxisSize = THREE.MathUtils.clamp(depth * 0.3, 80, 180);
     const cameraFrame = coordinateFrame("相机坐标系", cameraAxisSize, layers);
     if (cameraFrame) root.add(cameraFrame);
-    const cameraModel = makeCameraModel(display, display.width, display.height, display.fx, params.imageTexture ?? null);
+    const cameraModel = makeCameraModel(display, display.width, display.height, display.fx, params.imageTexture ?? null, depth, layers.labels);
     if (layers.cameras) root.add(cameraModel);
     if (layers.labels) root.add(frameLabel("相机坐标系 O_c", new THREE.Vector3(0, cameraAxisSize * 1.15, 0), 34));
     if (layers.imagePlanes) {
@@ -185,7 +186,7 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
         pixelFrame.position.set(-display.cx, -display.cy, display.fx);
         root.add(pixelFrame);
       }
-      if (layers.labels) root.add(frameLabel("像素坐标系 O-uv", new THREE.Vector3(-display.cx, -display.cy - 55, display.fx), 30));
+      if (layers.labels) root.add(frameLabel("像素坐标系 O-uv", new THREE.Vector3(-display.cx, -display.cy - 27, display.fx), 30));
       const imageFrame = coordinateFrame("图像坐标系", pixelAxisSize * 0.8, layers);
       if (imageFrame) {
         imageFrame.position.set(0, 0, display.fx);
@@ -193,17 +194,13 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
       }
       const principal = new THREE.Vector3(0, 0, display.fx);
       const principalMarker = new THREE.Mesh(
-        new THREE.SphereGeometry(Math.max(4, display.fx * 0.03), 12, 12),
+        new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 12, 12),
         new THREE.MeshBasicMaterial({ color: PALETTE.coral }),
       );
       principalMarker.position.copy(principal);
       root.add(principalMarker);
       if (layers.labels) {
         root.add(transformLabel("图像坐标系 O-xy（主点）", principal.clone().add(new THREE.Vector3(0, 32, 0)), "#9aa4b5"));
-      }
-      if (layers.transforms) {
-        const pixelOrigin = new THREE.Vector3(-display.cx, -display.cy, display.fx);
-        root.add(line([principal, pixelOrigin], 0x9aa4b5, true, 0.65));
       }
     }
 
@@ -244,20 +241,6 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
         );
       }
       root.add(worldPivot);
-      if (layers.transforms) {
-        const worldOrigin = new THREE.Vector3(worldPose.tvec[0], worldPose.tvec[1], worldPose.tvec[2]);
-        const currentBoardOrigin = new THREE.Vector3(params.pose.tvec[0], params.pose.tvec[1], params.pose.tvec[2]);
-        root.add(line([worldOrigin, currentBoardOrigin], 0x9aa4b5, true, 0.65));
-        if (layers.labels) {
-          root.add(
-            transformLabel(
-              "板位姿（世界 → 标定板）",
-              worldOrigin.clone().lerp(currentBoardOrigin, 0.5).add(new THREE.Vector3(0, -14, 0)),
-              "#7b8794",
-            ),
-          );
-        }
-      }
     }
     if (params.truthPose && layers.truth) {
       const ghost = pivot(poseMatrix(params.truthPose));
@@ -283,15 +266,7 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
     const rotation = poseMatrix(params.pose);
     const boardPoints = boardCorners(params.board);
     const local = boardPoints.map((corner) => corner.clone().applyMatrix4(rotation));
-    const boardOrigin = new THREE.Vector3(params.pose.tvec[0], params.pose.tvec[1], params.pose.tvec[2]);
-    const cameraOrigin = new THREE.Vector3(0, 0, 0);
     const principal = new THREE.Vector3(0, 0, display.fx);
-    if (layers.transforms) {
-      const extrinsic = transformArrow(boardOrigin, cameraOrigin, 0xff9f43, 0.85);
-      root.add(extrinsic);
-      const intrinsic = transformArrow(cameraOrigin, principal, 0x8e7cf7, 0.9);
-      root.add(intrinsic);
-    }
     const projectionRays: NonNullable<SceneDebugInfo["projectionRays"]> = [];
     if (layers.rays) {
       for (const [index, corner] of local.entries()) {
@@ -309,12 +284,6 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
           pixel: [u, v],
         });
         root.add(line([corner, onPlane], PALETTE.primary, false, 0.8));
-        const imageHit = new THREE.Mesh(
-          new THREE.SphereGeometry(Math.max(6, depth * 0.018), 12, 12),
-          new THREE.MeshBasicMaterial({ color: PALETTE.primary, transparent: true, opacity: 0.85 }),
-        );
-        imageHit.position.copy(onPlane);
-        root.add(imageHit);
         root.add(line([onPlane, new THREE.Vector3(0, 0, 0)], PALETTE.coral, true, 0.6));
       }
     }
@@ -327,12 +296,41 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
         (v - params.k.cy) * display.scale,
         params.k.fx * display.scale,
       );
-      const marker = new THREE.Mesh(new THREE.SphereGeometry(8, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
+      const marker = new THREE.Mesh(new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
       marker.position.copy(boardPoint);
-      const marker2 = new THREE.Mesh(new THREE.SphereGeometry(7, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.primary }));
+      const marker2 = new THREE.Mesh(new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
       marker2.position.copy(pixelPoint);
-      root.add(marker, marker2, line([boardPoint, pixelPoint], PALETTE.coral, false, 0.9), line([pixelPoint, new THREE.Vector3(0, 0, 0)], PALETTE.mint, true, 0.8));
+      if (layers.labels) {
+        // 标签锚在小球上，但用屏幕空间固定上移，保证任何视角下都在小球正上方。
+        const boardLabel = screenLabel("P", "#a93232", 0.032);
+        (boardLabel.element.firstElementChild as HTMLElement | null)?.style.setProperty("transform", "translateY(-14px)");
+        marker.add(boardLabel);
+        const pixelLabel = screenLabel("P′", "#a93232", 0.032);
+        (pixelLabel.element.firstElementChild as HTMLElement | null)?.style.setProperty("transform", "translateY(-14px)");
+        marker2.add(pixelLabel);
+      }
+      root.add(marker, marker2, line([boardPoint, pixelPoint], PALETTE.coral, false, 0.9));
       pointTrace = { from: "板点", to: "像素点", point: params.tracePoint };
+    }
+    // 物距 u、像距 v、焦距 f：机械图样式的尺寸标注——延长线引出 + 偏置双头箭头 + 文字（1/f = 1/u + 1/v）。
+    // v 的尺寸线在上方、f 在下方，u 在更上方，避免三者重叠。
+    if (layers.labels) {
+      const info = cameraModel.userData.cameraModel;
+      const objectDistanceZ = Math.max(1, params.pose.tvec[2]);
+      const annotationGray = 0x9aa4b5;
+      // 偏移量不超过芯片高度的一半（u/v 错开避免重叠）。
+      const halfChip = info.sensor.height / 2;
+      const dimension = (z0: number, z1: number, offsetY: number, text: string): void => {
+        root.add(doubleHeadedArrow(new THREE.Vector3(0, offsetY, z0), new THREE.Vector3(0, offsetY, z1), annotationGray));
+        root.add(line([new THREE.Vector3(0, 0, z0), new THREE.Vector3(0, offsetY, z0)], annotationGray, false, 0.5));
+        root.add(line([new THREE.Vector3(0, 0, z1), new THREE.Vector3(0, offsetY, z1)], annotationGray, false, 0.5));
+        const label = screenLabel(text, "#3d4451", 0.032);
+        label.position.set(0, offsetY + (offsetY < 0 ? -9 : 9), (z0 + z1) / 2);
+        root.add(label);
+      };
+      dimension(0, objectDistanceZ, -display.height * 1.2, "物距u");
+      dimension(0, -display.fx, -halfChip * 0.75, "像距v");
+      dimension(0, -info.focalLength, halfChip, "焦距f");
     }
     setSceneInfo(scene, {
       module: "mono",
@@ -342,6 +340,7 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
       opticalAxis: { origin: new THREE.Vector3(), direction: new THREE.Vector3(0, 0, -1) },
       pointTrace,
       projectionRays,
+      imageCanvas: params.imageCanvas ?? null,
     });
     const fitPoints = worldPoints(root, [...local, new THREE.Vector3(0, 0, 0), ...imagePlaneCorners(display, display.width, display.height)]);
     return {
@@ -392,6 +391,8 @@ export function ninePointScene(params: NineSceneParams): SceneSetup {
       params.height,
       Math.max(180, planeW * 0.22),
       params.imageTexture ?? null,
+      Math.max(180, planeW * 0.22),
+      layers.labels,
     );
     if (layers.cameras) cameraPivot.add(cameraModel);
     const cameraFrame = coordinateFrame("相机坐标系", 54, layers);
@@ -444,12 +445,12 @@ export function ninePointScene(params: NineSceneParams): SceneSetup {
     params.imagePoints.forEach((point, index) => {
       const image = toImage(point[0], point[1]);
       const target = params.platformPoints[index];
-      const marker = new THREE.Mesh(new THREE.SphereGeometry(4, 12, 12), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
+      const marker = new THREE.Mesh(new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 12, 12), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
       marker.position.copy(image);
       if (layers.imagePlanes) group.add(marker, ...(layers.labels ? [labelAt(`${index + 1}`, image, 14)] : []));
       if (target) {
         const plat = toPlatform(target[0], target[1]);
-        const marker2 = new THREE.Mesh(new THREE.SphereGeometry(4, 12, 12), new THREE.MeshBasicMaterial({ color: PALETTE.mint }));
+        const marker2 = new THREE.Mesh(new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 12, 12), new THREE.MeshBasicMaterial({ color: PALETTE.mint }));
         marker2.position.copy(plat);
         group.add(marker2, ...(layers.labels ? [labelAt(`${index + 1}`, plat, 14)] : []), line([image, plat], PALETTE.primary, false, 0.45));
       }
@@ -486,7 +487,7 @@ export function ninePointScene(params: NineSceneParams): SceneSetup {
       const mappedX = (h[0][0] * params.tracePixel[0] + h[0][1] * params.tracePixel[1] + h[0][2]) / denominator;
       const mappedY = (h[1][0] * params.tracePixel[0] + h[1][1] * params.tracePixel[1] + h[1][2]) / denominator;
       const platformPoint = toPlatform(mappedX, mappedY);
-      const marker = new THREE.Mesh(new THREE.SphereGeometry(7, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
+      const marker = new THREE.Mesh(new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
       marker.position.copy(platformPoint);
       group.add(marker, line([image, platformPoint], PALETTE.coral, false, 0.9));
       pointTrace = { from: "像素点", to: "平台点", point: [mappedX, mappedY, 0] };
@@ -557,7 +558,7 @@ export function stereoScene(params: StereoSceneParams): SceneSetup {
     const depth = Math.max(1, params.pose?.tvec[2] ?? 500);
     const leftDisplay = displayIntrinsics(params.leftK, params.width, params.height, depth);
     const rightDisplay = scaleIntrinsics(params.rightK, params.width, params.height, leftDisplay.scale);
-    const leftCameraModel = makeCameraModel(leftDisplay, leftDisplay.width, leftDisplay.height, leftDisplay.fx, params.leftTexture ?? null);
+    const leftCameraModel = makeCameraModel(leftDisplay, leftDisplay.width, leftDisplay.height, leftDisplay.fx, params.leftTexture ?? null, depth, layers.labels);
     if (layers.cameras) root.add(leftCameraModel);
     const leftFrame = coordinateFrame("左相机坐标系", 60, layers);
     if (leftFrame) root.add(leftFrame);
@@ -589,7 +590,7 @@ export function stereoScene(params: StereoSceneParams): SceneSetup {
     rightPivot.matrixAutoUpdate = true;
     const rightFrame = coordinateFrame("右相机坐标系", 60, layers);
     if (rightFrame) rightPivot.add(rightFrame);
-    const rightCameraModel = makeCameraModel(rightDisplay, rightDisplay.width, rightDisplay.height, rightDisplay.fx, params.rightTexture ?? null);
+    const rightCameraModel = makeCameraModel(rightDisplay, rightDisplay.width, rightDisplay.height, rightDisplay.fx, params.rightTexture ?? null, depth, layers.labels);
     if (layers.cameras) rightPivot.add(rightCameraModel);
     if (layers.imagePlanes) {
       const rightPlane = makeImagePlane(rightDisplay, rightDisplay.width, rightDisplay.height, params.rightTexture ?? null, 0.38);
@@ -659,7 +660,7 @@ export function stereoScene(params: StereoSceneParams): SceneSetup {
         }
         for (const image of [leftImage, rightImage]) {
           const marker = new THREE.Mesh(
-            new THREE.SphereGeometry(selected ? 7 : 4, 10, 10),
+            new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 10, 10),
             new THREE.MeshBasicMaterial({ color: selected ? PALETTE.coral : PALETTE.primary }),
           );
           marker.position.copy(image);
@@ -739,12 +740,8 @@ export function handEyeScene(params: HandEyeSceneParams): SceneSetup {
     const layers = { ...DEFAULT_SCENE_LAYERS, ...params.layers };
     const group = new THREE.Group();
     scene.add(group);
-    const display = displayIntrinsics(
-      params.k,
-      params.width,
-      params.height,
-      Math.max(1, params.targetPoses[params.selectedPose ?? 0]?.tvec[2] ?? 320),
-    );
+    const handEyeDepth = Math.max(1, params.targetPoses[params.selectedPose ?? 0]?.tvec[2] ?? 320);
+    const display = displayIntrinsics(params.k, params.width, params.height, handEyeDepth);
     const baseFrame = coordinateFrame("基座坐标系", 120, layers);
     if (baseFrame) group.add(baseFrame);
     if (layers.labels) group.add(frameLabel("基座坐标系", new THREE.Vector3(0, 150, 0), 30));
@@ -774,7 +771,7 @@ export function handEyeScene(params: HandEyeSceneParams): SceneSetup {
       const cv = opencvGroup();
       const cameraFrame = coordinateFrame("相机坐标系", 30, layers);
       if (cameraFrame) cv.add(cameraFrame);
-      const cameraModel = makeCameraModel(display, display.width, display.height, display.fx, params.imageTexture ?? null);
+      const cameraModel = makeCameraModel(display, display.width, display.height, display.fx, params.imageTexture ?? null, handEyeDepth, layers.labels);
       if (layers.cameras) cv.add(cameraModel);
       if (index === (params.selectedPose ?? 0)) selectedCameraModelInfo.value = cameraModel.userData.cameraModel;
       if (layers.imagePlanes && index === (params.selectedPose ?? 0)) {
@@ -804,7 +801,7 @@ export function handEyeScene(params: HandEyeSceneParams): SceneSetup {
       if (index === (params.selectedPose ?? 0)) {
         points.push(...imagePlaneCorners(display, display.width, display.height).map((corner) => corner.clone().applyMatrix4(cameraMatrix)));
       }
-      if (index === 0) {
+      if (index === 0 && layers.labels) {
         group.add(frameLabel("法兰坐标系", new THREE.Vector3(robot.translation[0], robot.translation[1], robot.translation[2]).add(new THREE.Vector3(0, 55, 0)), 26));
         group.add(
           frameLabel(
@@ -828,7 +825,7 @@ export function handEyeScene(params: HandEyeSceneParams): SceneSetup {
       // tracePoint 本身就是相机坐标系下的点；cameraMatrix 已是 OpenCV 相机系 → 基座系。
       const cameraPoint = new THREE.Vector3(...params.tracePoint);
       const basePoint = cameraPoint.clone().applyMatrix4(cameraMatrix);
-      group.add(line([cameraPoint, basePoint], PALETTE.coral, false, 0.9), new THREE.Mesh(new THREE.SphereGeometry(8, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral })).translateX(basePoint.x).translateY(basePoint.y).translateZ(basePoint.z));
+      group.add(line([cameraPoint, basePoint], PALETTE.coral, false, 0.9), new THREE.Mesh(new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral })).translateX(basePoint.x).translateY(basePoint.y).translateZ(basePoint.z));
       pointTrace = { from: "相机点", to: "基座点", point: params.tracePoint };
     }
     const opticalAxis: OpticalAxis | undefined = selectedCameraMatrix

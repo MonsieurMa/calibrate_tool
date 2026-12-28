@@ -11,6 +11,9 @@ export const PALETTE = {
   base: 0xe0e5ec,
 };
 
+/** 所有“线与面相交”标记小球的最小半径（显示单位）：追踪示例点、对应点、主点、角点极线交点等。 */
+export const INTERSECTION_MARKER_RADIUS = 1;
+
 export interface BoardSpec {
   kind: "chessboard" | "circles" | "charuco";
   rows: number;
@@ -262,39 +265,6 @@ export function imageAxes(size: number, labels = false): THREE.Group {
   return group;
 }
 
-/** 带箭头的坐标变换连线，用于“外参/内参”教学标注。 */
-export function transformArrow(
-  start: THREE.Vector3,
-  end: THREE.Vector3,
-  color: number,
-  opacity = 0.9,
-): THREE.Group {
-  const group = new THREE.Group();
-  const direction = end.clone().sub(start);
-  const length = direction.length();
-  if (length > 1e-6) {
-    const head = Math.min(12, Math.max(4, length * 0.08));
-    const shaftEnd = end.clone().addScaledVector(direction.clone().normalize(), -head);
-    const shaftLength = start.distanceTo(shaftEnd);
-    const radius = Math.max(1.2, Math.min(4, length * 0.006));
-    const shaft = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius, radius, shaftLength, 10),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity }),
-    );
-    shaft.position.copy(start).add(shaftEnd).multiplyScalar(0.5);
-    shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.clone().normalize());
-    group.add(shaft);
-    const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(head * 0.55, head, 12),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity }),
-    );
-    cone.position.copy(end);
-    cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
-    group.add(cone);
-  }
-  return group;
-}
-
 export function textSprite(text: string, color: string): CSS2DObject {
   // 普通注记统一使用浅灰；少数真值等特殊标签允许传入自己的颜色。
   const displayColor = color === "#3d4451" ? "#9aa4b5" : color;
@@ -322,10 +292,13 @@ export function textSprite(text: string, color: string): CSS2DObject {
 }
 
 /** 屏幕空间恒定字号的标签：场景远近变化时文字大小不变。 */
-export function screenLabel(text: string, color = "#3d4451", scale = 0.04): CSS2DObject {
+export function screenLabel(text: string, color = "#3d4451", scale = 0.04, opacity = 0.82): CSS2DObject {
   const label = textSprite(text, color);
   const inner = label.element.firstElementChild as HTMLElement | null;
-  if (inner) inner.style.fontSize = `${Math.round(Math.max(12, Math.min(15, scale * 400)))}px`;
+  if (inner) {
+    inner.style.fontSize = `${Math.round(Math.max(12, Math.min(15, scale * 400)))}px`;
+    inner.style.opacity = String(opacity);
+  }
   return label;
 }
 
@@ -334,9 +307,7 @@ export function makeFrustum(k: Intrinsics, width: number, height: number, far: n
   const group = new THREE.Group();
   const corners = imagePlaneCorners(k, width, height);
   const origin = new THREE.Vector3();
-  const farCorners = corners.map((corner) => corner.clone().multiplyScalar(far / k.fx));
   for (let index = 0; index < 4; index += 1) {
-    group.add(line([origin, farCorners[index]], PALETTE.shadow, true, 0.9));
     group.add(line([corners[index], corners[(index + 1) % 4]], PALETTE.primary));
   }
   group.add(line([origin, new THREE.Vector3(0, 0, far)], PALETTE.coral, true, 0.6));
@@ -358,20 +329,58 @@ export function imagePlaneCorners(k: Intrinsics, width: number, height: number):
   ];
 }
 
-/** 相机本体是 3D 教学模型：等效凸透镜 + 机身 + 前/后焦点 + 物理感光面 + 视锥；尺寸在显示空间归一化，不承诺物理等比。 */
+/** 细双头箭头：标注 u / v / f 这类光轴线段。 */
+export function doubleHeadedArrow(start: THREE.Vector3, end: THREE.Vector3, color: number): THREE.Group {
+  const group = new THREE.Group();
+  const direction = end.clone().sub(start);
+  const length = direction.length();
+  if (length < 1e-6) return group;
+  direction.normalize();
+  const shaft = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.LineCurve3(start, end), 8, 0.45, 8),
+    new THREE.MeshBasicMaterial({ color }),
+  );
+  const headHeight = 4.5;
+  const headGeometry = new THREE.ConeGeometry(1, headHeight, 12);
+  const headEnd = new THREE.Mesh(headGeometry, new THREE.MeshBasicMaterial({ color }));
+  headEnd.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
+  headEnd.position.copy(end).addScaledVector(direction, -headHeight * 0.45);
+  const headStart = new THREE.Mesh(headGeometry, new THREE.MeshBasicMaterial({ color }));
+  headStart.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.clone().negate());
+  headStart.position.copy(start).addScaledVector(direction, headHeight * 0.45);
+  group.add(shaft, headEnd, headStart);
+  return group;
+}
+
+/** 相机本体是 3D 教学模型：等效凸透镜 + 镜头座圆柱 + 方形机身 + 前/后焦点 + 感光面 + 视锥；比例取自工业相机图纸，尺寸在显示空间归一化。 */
 export function makeCameraModel(
   k: Intrinsics,
   width: number,
   height: number,
   far: number,
   sensorImageTexture?: THREE.Texture | null,
+  objectDistance?: number,
+  showLabels = false,
 ): THREE.Group {
   const group = new THREE.Group();
   group.add(makeFrustum(k, width, height, far));
   const scale = THREE.MathUtils.clamp(Math.min(width, height) * 0.06, 32, 88);
+  // F = 等效像平面到光心的距离；薄透镜公式 1/f = 1/物距 + 1/像距，像距取 F。
+  const imagePlaneZ = Math.max(1, far);
+  const usedObjectDistance = Math.max(1, objectDistance ?? imagePlaneZ / 0.22);
+  const focalLength = (imagePlaneZ * usedObjectDistance) / (usedObjectDistance + imagePlaneZ);
+
+  // 长方体机身 + 同直径镜头座圆柱，比例取自相机图纸（机身长 42、镜头座长 12、截面 29）。
+  // 机身再缩短 1/3：后端位置不动（仍包住传感器），圆柱向后延长到机身新前端，总长不变。
+  const bodyLength = 0.875 * (imagePlaneZ + 0.16 * scale);
+  const mountLength = (bodyLength * 12) / 42;
+  const boxLength = bodyLength * (2 / 3);
+  const mountSpan = mountLength + bodyLength / 3;
+  const bodySide = (bodyLength * 29) / 42;
+  const mountRadius = bodySide / 2;
 
   // 凸透镜等效模型：透镜中心在 O_c，扁球体表示双凸透镜；不按光学玻璃物理等比绘制。
-  const lensRadius = scale * 0.72;
+  const lensRadius = 0.45 * bodySide;
   const lensHalfThickness = lensRadius * 0.12;
   const lens = new THREE.Mesh(
     new THREE.SphereGeometry(lensRadius, 36, 20),
@@ -398,24 +407,56 @@ export function makeCameraModel(
   );
   lensRim.position.z = 0;
 
-  // 等效像平面/前焦点在 far 处；后焦点在透镜后方；感光面更靠后，仅示意 v > f。
-  const focal = Math.max(1, far);
-  const sensorDistance = focal * 1.35;
+  const bodyMaterial = new THREE.MeshStandardMaterial({
+    color: 0xd3d9e2,
+    transparent: true,
+    opacity: 0.18,
+    roughness: 0.35,
+    metalness: 0.05,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x9fd0ff, transparent: true, opacity: 0.78 });
+
+  // 镜头座圆柱：前端不动，向后延长到机身新前端；直径等于机身截面边长；边线只画两端圆口（阈值 30°）。
+  const bodyZFront = -(mountLength / 2 + bodyLength / 3);
+  const mountGeometry = new THREE.CylinderGeometry(mountRadius, mountRadius, mountSpan, 48);
+  mountGeometry.rotateX(Math.PI / 2);
+  const mount = new THREE.Mesh(mountGeometry, bodyMaterial);
+  mount.position.z = (mountLength / 2 + bodyZFront) / 2;
+  mount.renderOrder = 4;
+  const mountEdges = new THREE.LineSegments(new THREE.EdgesGeometry(mountGeometry, 30), edgeMaterial);
+  mountEdges.position.z = mount.position.z;
+  mountEdges.renderOrder = 5;
+
+  // 感光面在 z=-F，与等效像平面关于光心对称；芯片在感光面之后再留 gap。
   const sensorThickness = scale * 0.06;
   const sensorGap = scale * 0.04;
-  const pinLength = scale * 0.12;
-  const pinSection = scale * 0.05;
+  const sensorWidth = 0.6 * bodySide;
+  const sensorHeight = 0.45 * bodySide;
+  const pinLength = 0.05 * bodySide;
+  const pinSection = 0.02 * bodySide;
   const markerRadius = Math.max(2.2, scale * 0.045);
   const frontFocus = new THREE.Mesh(
     new THREE.SphereGeometry(markerRadius, 12, 12),
     new THREE.MeshBasicMaterial({ color: PALETTE.mint }),
   );
-  frontFocus.position.z = focal;
+  frontFocus.position.z = focalLength;
+  if (showLabels) {
+    const frontFocusLabel = screenLabel("F（前焦点）", "#4ecdc4", 0.032, 1);
+    frontFocusLabel.position.set(0, markerRadius * 3 + 10, 0);
+    frontFocus.add(frontFocusLabel);
+  }
   const backFocus = new THREE.Mesh(
     new THREE.SphereGeometry(markerRadius, 12, 12),
     new THREE.MeshBasicMaterial({ color: PALETTE.coral }),
   );
-  backFocus.position.z = -focal;
+  backFocus.position.z = -focalLength;
+  if (showLabels) {
+    const backFocusLabel = screenLabel("F′（后焦点）", "#ff6b6b", 0.032, 1);
+    backFocusLabel.position.set(0, markerRadius * 3 + 10, 0);
+    backFocus.add(backFocusLabel);
+  }
   // 感光面上放“倒像”：与前方等效像平面相比旋转 180°；没有真实/示例图时才退化为浅色膜。
   const invertedTexture = sensorImageTexture ? sensorImageTexture.clone() : null;
   if (invertedTexture) {
@@ -423,8 +464,6 @@ export function makeCameraModel(
     invertedTexture.rotation = Math.PI;
     invertedTexture.needsUpdate = true;
   }
-  const sensorWidth = scale * 1.45;
-  const sensorHeight = scale * 1.05;
   const sensorGroup = new THREE.Group();
   sensorGroup.name = "sensorGroup";
   const chipGeometry = new THREE.BoxGeometry(sensorWidth, sensorHeight, sensorThickness);
@@ -432,7 +471,8 @@ export function makeCameraModel(
     chipGeometry,
     new THREE.MeshStandardMaterial({ color: 0x243244, roughness: 0.55, metalness: 0.1 }),
   );
-  chip.position.z = -sensorDistance;
+  const chipZ = -imagePlaneZ - sensorGap - sensorThickness / 2;
+  chip.position.z = chipZ;
   chip.renderOrder = 2;
   const photosensitive = new THREE.Mesh(
     new THREE.PlaneGeometry(sensorWidth * 0.86, sensorHeight * 0.86),
@@ -445,15 +485,15 @@ export function makeCameraModel(
       depthWrite: false,
     }),
   );
-  photosensitive.position.z = -sensorDistance + sensorThickness / 2 + sensorGap;
+  photosensitive.position.z = -imagePlaneZ;
   photosensitive.renderOrder = 1;
 
-  const spacing = scale * 0.22;
+  const pinSpacing = 0.075 * bodySide;
   const pinCount = {
-    top: Math.max(3, Math.floor(sensorWidth / spacing)),
-    right: Math.max(3, Math.floor(sensorHeight / spacing)),
-    bottom: Math.max(3, Math.floor(sensorWidth / spacing)),
-    left: Math.max(3, Math.floor(sensorHeight / spacing)),
+    top: Math.max(3, Math.floor(sensorWidth / pinSpacing)),
+    right: Math.max(3, Math.floor(sensorHeight / pinSpacing)),
+    bottom: Math.max(3, Math.floor(sensorWidth / pinSpacing)),
+    left: Math.max(3, Math.floor(sensorHeight / pinSpacing)),
   };
   const totalPins = pinCount.top + pinCount.right + pinCount.bottom + pinCount.left;
   const pinMesh = new THREE.InstancedMesh(
@@ -476,83 +516,67 @@ export function makeCameraModel(
   for (let index = 0; index < pinCount.top; index += 1) {
     const ratio = (index + 1) / (pinCount.top + 1);
     addPin(
-      new THREE.Vector3(-sensorWidth / 2 + sensorWidth * ratio, -sensorHeight / 2 - pinOffset, -sensorDistance),
+      new THREE.Vector3(-sensorWidth / 2 + sensorWidth * ratio, -sensorHeight / 2 - pinOffset, chipZ),
       pinQuaternionX,
     );
   }
   for (let index = 0; index < pinCount.bottom; index += 1) {
     const ratio = (index + 1) / (pinCount.bottom + 1);
     addPin(
-      new THREE.Vector3(-sensorWidth / 2 + sensorWidth * ratio, sensorHeight / 2 + pinOffset, -sensorDistance),
+      new THREE.Vector3(-sensorWidth / 2 + sensorWidth * ratio, sensorHeight / 2 + pinOffset, chipZ),
       pinQuaternionX,
     );
   }
   for (let index = 0; index < pinCount.left; index += 1) {
     const ratio = (index + 1) / (pinCount.left + 1);
     addPin(
-      new THREE.Vector3(-sensorWidth / 2 - pinOffset, -sensorHeight / 2 + sensorHeight * ratio, -sensorDistance),
+      new THREE.Vector3(-sensorWidth / 2 - pinOffset, -sensorHeight / 2 + sensorHeight * ratio, chipZ),
       pinQuaternionY,
     );
   }
   for (let index = 0; index < pinCount.right; index += 1) {
     const ratio = (index + 1) / (pinCount.right + 1);
     addPin(
-      new THREE.Vector3(sensorWidth / 2 + pinOffset, -sensorHeight / 2 + sensorHeight * ratio, -sensorDistance),
+      new THREE.Vector3(sensorWidth / 2 + pinOffset, -sensorHeight / 2 + sensorHeight * ratio, chipZ),
       pinQuaternionY,
     );
   }
   pinMesh.instanceMatrix.needsUpdate = true;
   sensorGroup.add(chip, photosensitive, pinMesh);
 
-  const bodyWidth = scale * 1.8;
-  const bodyHeight = scale * 1.5;
-  const bodyZFront = -lensHalfThickness;
-  const bodyZBack = -sensorDistance - sensorThickness / 2 - scale * 0.35;
-  const bodyLength = bodyZFront - bodyZBack;
+  // 方形机身：从延长后的圆柱后端向后延伸，包住感光传感器；边线只画长方体棱线（阈值 30°）。
+  const bodyZBack = -(mountLength / 2 + bodyLength);
   const bodyGroup = new THREE.Group();
   bodyGroup.name = "bodyGroup";
-  const bodyGeometry = new THREE.BoxGeometry(bodyWidth, bodyHeight, bodyLength);
-  const body = new THREE.Mesh(
-    bodyGeometry,
-    new THREE.MeshStandardMaterial({
-      color: 0xd3d9e2,
-      transparent: true,
-      opacity: 0.18,
-      roughness: 0.35,
-      metalness: 0.05,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
-  );
+  const bodyGeometry = new THREE.BoxGeometry(bodySide, bodySide, boxLength);
+  const body = new THREE.Mesh(bodyGeometry, bodyMaterial);
   body.position.z = (bodyZFront + bodyZBack) / 2;
   body.renderOrder = 4;
-  const bodyEdges = new THREE.LineSegments(
-    new THREE.EdgesGeometry(bodyGeometry),
-    new THREE.LineBasicMaterial({ color: 0x9fd0ff, transparent: true, opacity: 0.78 }),
-  );
+  const bodyEdges = new THREE.LineSegments(new THREE.EdgesGeometry(bodyGeometry, 30), edgeMaterial);
   bodyEdges.position.copy(body.position);
   bodyEdges.renderOrder = 5;
   bodyGroup.add(body, bodyEdges);
 
   const cameraModel = {
-    body: { width: bodyWidth, height: bodyHeight, zFront: bodyZFront, zBack: bodyZBack },
+    body: { width: bodySide, height: bodySide, zFront: bodyZFront, zBack: bodyZBack },
     lens: { radius: lensRadius, halfThickness: lensHalfThickness, z: 0 },
     sensor: {
       width: sensorWidth,
       height: sensorHeight,
-      z: -sensorDistance,
+      z: -imagePlaneZ,
       thickness: sensorThickness,
       gap: sensorGap,
       pinLength,
     },
-    imagePlaneZ: k.fx,
+    imagePlaneZ,
+    mount: { radius: mountRadius, zFront: mountLength / 2, zBack: bodyZFront },
+    focalLength,
     scale,
     pinCount,
     hasCameraBody: true,
   };
   group.userData.cameraModel = cameraModel;
-  group.add(line([new THREE.Vector3(0, 0, -focal * 1.2), new THREE.Vector3(0, 0, focal)], PALETTE.coral, true, 0.45));
-  group.add(lens, lensRim, frontFocus, backFocus, sensorGroup, bodyGroup);
+  group.add(lens, lensRim, frontFocus, backFocus, sensorGroup, mount, mountEdges, bodyGroup);
   group.userData.equivalentLens = true;
   group.userData.cameraBody = true;
   return group;
@@ -632,6 +656,91 @@ export function proceduralChecker(board: BoardSpec): THREE.CanvasTexture {
   return texture;
 }
 
+/**
+ * 演示模式图像面：按 K、畸变、板位姿把标定板渲染成一张“成像照片”。
+ * canvas 尺寸等于 frame_size，底色浅灰；方格细分成 4×4 小四边形逐个投影填充，
+ * 近似畸变下的弯曲边界；圆点板把圆心加一圈圆周点投影后连成多边形填充。
+ */
+export function demoImageCanvas(
+  k: Intrinsics,
+  distortion: number[],
+  pose: Pose,
+  board: BoardSpec,
+  width: number,
+  height: number,
+  asymmetric = false,
+): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#d9dde3"; // 底色浅灰
+  context.fillRect(0, 0, width, height);
+  // 纹理坐标 t（mm）→ 板面坐标：纹理原点相对板坐标原点偏移 (offsetX, offsetY)。
+  const [widthMm, heightMm, offsetX, offsetY] = boardTextureSizeMm(board);
+  const s = board.square_size_mm;
+  const project = (tx: number, ty: number): [number, number] =>
+    projectPoint(k, distortion, pose, [tx - offsetX, ty - offsetY, 0]);
+  const fillQuad = (corners: [number, number][], color: string): void => {
+    context.beginPath();
+    context.moveTo(corners[0][0], corners[0][1]);
+    for (let index = 1; index < 4; index += 1) context.lineTo(corners[index][0], corners[index][1]);
+    context.closePath();
+    context.fillStyle = color;
+    context.fill();
+  };
+  // 每个方格细分成 4×4 小四边形，分别投影后填充。
+  const fillCell = (tx: number, ty: number, color: string): void => {
+    const step = s / 4;
+    for (let i = 0; i < 4; i += 1) {
+      for (let j = 0; j < 4; j += 1) {
+        const x0 = tx + i * step;
+        const y0 = ty + j * step;
+        fillQuad(
+          [project(x0, y0), project(x0 + step, y0), project(x0 + step, y0 + step), project(x0, y0 + step)],
+          color,
+        );
+      }
+    }
+  };
+  if (board.kind === "circles") {
+    for (let row = 0; row < board.rows + 1; row += 1) {
+      for (let col = 0; col < board.cols + 1; col += 1) {
+        fillCell(col * s, row * s, "#ffffff");
+      }
+    }
+    for (let row = 0; row < board.rows; row += 1) {
+      const shift = asymmetric && row % 2 === 1 ? 0.5 * s : 0;
+      for (let col = 0; col < board.cols; col += 1) {
+        const cx = offsetX + col * s + shift;
+        const cy = offsetY + row * s;
+        const radius = 0.28 * s;
+        context.beginPath();
+        const center = project(cx, cy);
+        context.moveTo(center[0], center[1]);
+        for (let i = 0; i <= 16; i += 1) {
+          const angle = (i / 16) * Math.PI * 2;
+          const point = project(cx + radius * Math.cos(angle), cy + radius * Math.sin(angle));
+          context.lineTo(point[0], point[1]);
+        }
+        context.closePath();
+        context.fillStyle = "#111111";
+        context.fill();
+      }
+    }
+    return canvas;
+  }
+  // 棋盘格 / ChArUco：方格黑白交替填充（ChArUco 不画 ArUco 编码，仅示意）。
+  const cellsX = board.kind === "charuco" ? board.cols : board.cols + 1;
+  const cellsY = board.kind === "charuco" ? board.rows : board.rows + 1;
+  for (let row = 0; row < cellsY; row += 1) {
+    for (let col = 0; col < cellsX; col += 1) {
+      fillCell(col * s, row * s, (row + col) % 2 === 0 ? "#111111" : "#ffffff");
+    }
+  }
+  return canvas;
+}
+
 export interface OpticalAxis {
   origin: THREE.Vector3;
   direction: THREE.Vector3;
@@ -642,6 +751,8 @@ export interface CameraModelInfo {
   lens: { radius: number; halfThickness: number; z: number };
   sensor: { width: number; height: number; z: number; thickness: number; gap: number; pinLength: number };
   imagePlaneZ: number;
+  mount: { radius: number; zFront: number; zBack: number };
+  focalLength: number;
   scale: number;
   pinCount: { top: number; right: number; bottom: number; left: number };
   hasCameraBody: boolean;
