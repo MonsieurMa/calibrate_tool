@@ -344,7 +344,6 @@ const LAYER_CONTROLS: { key: keyof SceneLayerState; label: string; testId: strin
   { key: "boards", label: "标定板", testId: "layer-boards" },
   { key: "imagePlanes", label: "像平面", testId: "layer-image-planes" },
   { key: "rays", label: "投影射线", testId: "layer-rays" },
-  { key: "transforms", label: "坐标变换", testId: "layer-transforms" },
   { key: "truth", label: "真值", testId: "layer-truth" },
   { key: "rectification", label: "校正 / 单应网格", testId: "layer-rectification" },
   { key: "platformGrid", label: "平台", testId: "layer-platform" },
@@ -451,9 +450,6 @@ const resultCount = computed(() => {
       <div class="explainer__scene">
         <Scene3D ref="scene3dRef" :setup="sceneSetup" />
       </div>
-      <p v-if="props.module === 'mono'" class="explainer__transform-legend" data-testid="transform-legend">
-        橙色箭头：外参 [R|t]（O_w/O_b → O_c）；紫色箭头：内参 K（O_c → O-xy）；灰色虚线：主点相对像素原点的偏移。
-      </p>
       <div class="explainer__scene-controls">
         <div class="explainer__view-controls">
           <NeuButton size="sm" data-testid="scene3d-reset-view" @click="applyScenePreset('fit')">重置</NeuButton>
@@ -554,13 +550,6 @@ const resultCount = computed(() => {
 .explainer__scene {
   height: 56vh;
   min-height: 440px;
-}
-
-.explainer__transform-legend {
-  margin: 4px 0 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-label);
-  line-height: 1.5;
 }
 
 .explainer__scene-controls {

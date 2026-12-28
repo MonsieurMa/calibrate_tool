@@ -26,8 +26,6 @@ import {
   projectPoint,
   scaleIntrinsics,
   screenLabel,
-  transformArc,
-  transformArrow,
   type OpticalAxis,
   type ViewPreset,
 } from "./opencv";
@@ -56,7 +54,6 @@ export interface SceneLayerState {
   rectification: boolean;
   platformGrid: boolean;
   labels: boolean;
-  transforms: boolean;
 }
 
 export const DEFAULT_SCENE_LAYERS: SceneLayerState = {
@@ -69,7 +66,6 @@ export const DEFAULT_SCENE_LAYERS: SceneLayerState = {
   rectification: true,
   platformGrid: true,
   labels: true,
-  transforms: true,
 };
 
 export interface SceneDebugInfo {
@@ -205,10 +201,6 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
       if (layers.labels) {
         root.add(transformLabel("图像坐标系 O-xy（主点）", principal.clone().add(new THREE.Vector3(0, 32, 0)), "#9aa4b5"));
       }
-      if (layers.transforms) {
-        const pixelOrigin = new THREE.Vector3(-display.cx, -display.cy, display.fx);
-        root.add(line([principal, pixelOrigin], 0x9aa4b5, true, 0.65));
-      }
     }
 
     const boardPivot = pivot(poseMatrix(params.pose));
@@ -248,20 +240,6 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
         );
       }
       root.add(worldPivot);
-      if (layers.transforms) {
-        const worldOrigin = new THREE.Vector3(worldPose.tvec[0], worldPose.tvec[1], worldPose.tvec[2]);
-        const currentBoardOrigin = new THREE.Vector3(params.pose.tvec[0], params.pose.tvec[1], params.pose.tvec[2]);
-        root.add(line([worldOrigin, currentBoardOrigin], 0x9aa4b5, true, 0.65));
-        if (layers.labels) {
-          root.add(
-            transformLabel(
-              "板位姿（世界 → 标定板）",
-              worldOrigin.clone().lerp(currentBoardOrigin, 0.5).add(new THREE.Vector3(0, -14, 0)),
-              "#7b8794",
-            ),
-          );
-        }
-      }
     }
     if (params.truthPose && layers.truth) {
       const ghost = pivot(poseMatrix(params.truthPose));
@@ -287,20 +265,7 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
     const rotation = poseMatrix(params.pose);
     const boardPoints = boardCorners(params.board);
     const local = boardPoints.map((corner) => corner.clone().applyMatrix4(rotation));
-    const boardOrigin = new THREE.Vector3(params.pose.tvec[0], params.pose.tvec[1], params.pose.tvec[2]);
-    const cameraOrigin = new THREE.Vector3(0, 0, 0);
     const principal = new THREE.Vector3(0, 0, display.fx);
-    if (layers.transforms) {
-      const extrinsic = transformArc(boardOrigin, cameraOrigin, 0xff9f43, 0.85, {
-        center: new THREE.Vector2(display.width / 2 - display.cx, display.height / 2 - display.cy),
-        halfX: display.width / 2,
-        halfY: display.height / 2,
-        z: display.fx,
-      });
-      root.add(extrinsic);
-      const intrinsic = transformArrow(cameraOrigin, principal, 0x8e7cf7, 0.9);
-      root.add(intrinsic);
-    }
     const projectionRays: NonNullable<SceneDebugInfo["projectionRays"]> = [];
     if (layers.rays) {
       for (const [index, corner] of local.entries()) {
