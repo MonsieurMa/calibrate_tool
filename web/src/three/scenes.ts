@@ -172,7 +172,7 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
     const sameWorld =
       worldPose.rvec.every((value, index) => Math.abs(value - params.pose.rvec[index]) < 1e-9) &&
       worldPose.tvec.every((value, index) => Math.abs(value - params.pose.tvec[index]) < 1e-9);
-    const cameraAxisSize = THREE.MathUtils.clamp(depth * 0.6, 160, 360);
+    const cameraAxisSize = THREE.MathUtils.clamp(depth * 0.3, 80, 180);
     const cameraFrame = coordinateFrame("相机坐标系", cameraAxisSize, layers);
     if (cameraFrame) root.add(cameraFrame);
     const cameraModel = makeCameraModel(display, display.width, display.height, display.fx, params.imageTexture ?? null, depth, layers.labels);
