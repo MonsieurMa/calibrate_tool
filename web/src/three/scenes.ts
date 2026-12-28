@@ -26,6 +26,7 @@ import {
   projectPoint,
   scaleIntrinsics,
   screenLabel,
+  transformArc,
   transformArrow,
   type OpticalAxis,
   type ViewPreset,
@@ -290,7 +291,12 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
     const cameraOrigin = new THREE.Vector3(0, 0, 0);
     const principal = new THREE.Vector3(0, 0, display.fx);
     if (layers.transforms) {
-      const extrinsic = transformArrow(boardOrigin, cameraOrigin, 0xff9f43, 0.85);
+      const extrinsic = transformArc(boardOrigin, cameraOrigin, 0xff9f43, 0.85, {
+        center: new THREE.Vector2(display.width / 2 - display.cx, display.height / 2 - display.cy),
+        halfX: display.width / 2,
+        halfY: display.height / 2,
+        z: display.fx,
+      });
       root.add(extrinsic);
       const intrinsic = transformArrow(cameraOrigin, principal, 0x8e7cf7, 0.9);
       root.add(intrinsic);
