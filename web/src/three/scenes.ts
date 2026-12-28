@@ -283,7 +283,6 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
           pixel: [u, v],
         });
         root.add(line([corner, onPlane], PALETTE.primary, false, 0.8));
-        root.add(line([onPlane, new THREE.Vector3(0, 0, 0)], PALETTE.coral, true, 0.6));
       }
     }
     let pointTrace: SceneDebugInfo["pointTrace"] = null;
@@ -300,11 +299,12 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
       const marker2 = new THREE.Mesh(new THREE.SphereGeometry(INTERSECTION_MARKER_RADIUS, 14, 14), new THREE.MeshBasicMaterial({ color: PALETTE.coral }));
       marker2.position.copy(pixelPoint);
       if (layers.labels) {
+        // 标签锚在小球上，但用屏幕空间固定上移，保证任何视角下都在小球正上方。
         const boardLabel = screenLabel("P", "#a93232", 0.032);
-        boardLabel.position.set(0, 10, 0);
+        (boardLabel.element.firstElementChild as HTMLElement | null)?.style.setProperty("transform", "translateY(-14px)");
         marker.add(boardLabel);
         const pixelLabel = screenLabel("P′", "#a93232", 0.032);
-        pixelLabel.position.set(0, 10, 0);
+        (pixelLabel.element.firstElementChild as HTMLElement | null)?.style.setProperty("transform", "translateY(-14px)");
         marker2.add(pixelLabel);
       }
       root.add(marker, marker2, line([boardPoint, pixelPoint], PALETTE.coral, false, 0.9), line([pixelPoint, new THREE.Vector3(0, 0, 0)], PALETTE.mint, true, 0.8));
