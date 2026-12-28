@@ -283,6 +283,7 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
           pixel: [u, v],
         });
         root.add(line([corner, onPlane], PALETTE.primary, false, 0.8));
+        root.add(line([onPlane, new THREE.Vector3(0, 0, 0)], PALETTE.coral, true, 0.6));
       }
     }
     let pointTrace: SceneDebugInfo["pointTrace"] = null;
