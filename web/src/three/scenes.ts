@@ -26,6 +26,7 @@ import {
   projectPoint,
   scaleIntrinsics,
   screenLabel,
+  doubleHeadedArrow,
   type OpticalAxis,
   type ViewPreset,
 } from "./opencv";
@@ -308,8 +309,27 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
         (pixelLabel.element.firstElementChild as HTMLElement | null)?.style.setProperty("transform", "translateY(-14px)");
         marker2.add(pixelLabel);
       }
-      root.add(marker, marker2, line([boardPoint, pixelPoint], PALETTE.coral, false, 0.9), line([pixelPoint, new THREE.Vector3(0, 0, 0)], PALETTE.mint, true, 0.8));
+      root.add(marker, marker2, line([boardPoint, pixelPoint], PALETTE.coral, false, 0.9));
       pointTrace = { from: "板点", to: "像素点", point: params.tracePoint };
+    }
+    // 物距 u、像距 v、焦距 f：沿光轴的三段细双头箭头（只标后方像距/焦距），满足 1/f = 1/u + 1/v。
+    if (layers.labels) {
+      const info = cameraModel.userData.cameraModel;
+      const objectDistanceZ = Math.max(1, params.pose.tvec[2]);
+      const axisSegment = (fromZ: number, toZ: number): void => {
+        root.add(doubleHeadedArrow(new THREE.Vector3(0, 0, fromZ), new THREE.Vector3(0, 0, toZ), 0x9aa4b5));
+      };
+      axisSegment(0, objectDistanceZ);
+      axisSegment(0, -display.fx);
+      axisSegment(0, -info.focalLength);
+      const distanceLabel = (text: string, midZ: number): void => {
+        const label = screenLabel(text, "#3d4451", 0.032);
+        label.position.set(14, 0, midZ);
+        root.add(label);
+      };
+      distanceLabel("u", objectDistanceZ / 2);
+      distanceLabel("v", -display.fx / 2);
+      distanceLabel("f", -info.focalLength / 2);
     }
     setSceneInfo(scene, {
       module: "mono",

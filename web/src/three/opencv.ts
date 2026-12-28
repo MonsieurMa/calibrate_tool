@@ -329,6 +329,29 @@ export function imagePlaneCorners(k: Intrinsics, width: number, height: number):
   ];
 }
 
+/** 细双头箭头：标注 u / v / f 这类光轴线段。 */
+export function doubleHeadedArrow(start: THREE.Vector3, end: THREE.Vector3, color: number): THREE.Group {
+  const group = new THREE.Group();
+  const direction = end.clone().sub(start);
+  const length = direction.length();
+  if (length < 1e-6) return group;
+  direction.normalize();
+  const shaft = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.LineCurve3(start, end), 8, 0.9, 8),
+    new THREE.MeshBasicMaterial({ color }),
+  );
+  const headHeight = 9;
+  const headGeometry = new THREE.ConeGeometry(2, headHeight, 12);
+  const headEnd = new THREE.Mesh(headGeometry, new THREE.MeshBasicMaterial({ color }));
+  headEnd.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
+  headEnd.position.copy(end).addScaledVector(direction, -headHeight * 0.45);
+  const headStart = new THREE.Mesh(headGeometry, new THREE.MeshBasicMaterial({ color }));
+  headStart.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.clone().negate());
+  headStart.position.copy(start).addScaledVector(direction, headHeight * 0.45);
+  group.add(shaft, headEnd, headStart);
+  return group;
+}
+
 /** 相机本体是 3D 教学模型：等效凸透镜 + 镜头座圆柱 + 方形机身 + 前/后焦点 + 感光面 + 视锥；比例取自工业相机图纸，尺寸在显示空间归一化。 */
 export function makeCameraModel(
   k: Intrinsics,
@@ -553,9 +576,6 @@ export function makeCameraModel(
     hasCameraBody: true,
   };
   group.userData.cameraModel = cameraModel;
-  group.add(
-    line([new THREE.Vector3(0, 0, bodyZBack * 1.06), new THREE.Vector3(0, 0, imagePlaneZ)], PALETTE.coral, true, 0.45),
-  );
   group.add(lens, lensRim, frontFocus, backFocus, sensorGroup, mount, mountEdges, bodyGroup);
   group.userData.equivalentLens = true;
   group.userData.cameraBody = true;
