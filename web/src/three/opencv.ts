@@ -307,9 +307,7 @@ export function makeFrustum(k: Intrinsics, width: number, height: number, far: n
   const group = new THREE.Group();
   const corners = imagePlaneCorners(k, width, height);
   const origin = new THREE.Vector3();
-  const farCorners = corners.map((corner) => corner.clone().multiplyScalar(far / k.fx));
   for (let index = 0; index < 4; index += 1) {
-    group.add(line([origin, farCorners[index]], PALETTE.shadow, true, 0.9));
     group.add(line([corners[index], corners[(index + 1) % 4]], PALETTE.primary));
   }
   group.add(line([origin, new THREE.Vector3(0, 0, far)], PALETTE.coral, true, 0.6));
