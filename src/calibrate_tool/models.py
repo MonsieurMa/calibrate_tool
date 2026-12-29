@@ -43,6 +43,9 @@ class BoardConfig:
     asymmetric: bool = False
     charuco_min_markers: int = 6
     charuco_min_corners: int = 8
+    charuco_min_marker_id: int = 0
+    charuco_origin_black: bool = True
+    circle_black: bool = True
 
     def __post_init__(self) -> None:
         # Qt 的 QVariant 会把 str 枚举降级成 str，统一在构造时还原。

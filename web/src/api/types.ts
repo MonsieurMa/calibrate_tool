@@ -56,6 +56,9 @@ export interface BoardConfig {
   asymmetric: boolean;
   charuco_min_markers: number;
   charuco_min_corners: number;
+  charuco_min_marker_id: number;
+  charuco_origin_black: boolean;
+  circle_black: boolean;
 }
 
 export interface IntrinsicsSource {

@@ -331,6 +331,9 @@ class BoardRequest(BaseModel):
     asymmetric: bool = False
     charuco_min_markers: int = 6
     charuco_min_corners: int = 8
+    charuco_min_marker_id: int = 0
+    charuco_origin_black: bool = True
+    circle_black: bool = True
     min_area_ratio: float = 0.08
 
 
@@ -431,6 +434,9 @@ def configure_board(body: BoardRequest, request: Request, user: User = Depends(r
                 asymmetric=body.asymmetric,
                 charuco_min_markers=body.charuco_min_markers,
                 charuco_min_corners=body.charuco_min_corners,
+                charuco_min_marker_id=body.charuco_min_marker_id,
+                charuco_origin_black=body.charuco_origin_black,
+                circle_black=body.circle_black,
             ),
             body.min_area_ratio,
         )

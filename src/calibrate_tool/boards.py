@@ -88,7 +88,7 @@ def _detect_chessboard(
     )
 
 
-def _refine_circle_centers(gray: np.ndarray, centers: np.ndarray) -> np.ndarray:
+def _refine_circle_centers(gray: np.ndarray, centers: np.ndarray, black: bool = True) -> np.ndarray:
     """圆心校正：斑点质心与外轮廓椭圆拟合中心各取一半。
 
     对称圆点在畸变镜头下有偏心效应：斑点质心偏大、外轮廓椭圆中心偏小，
@@ -108,6 +108,7 @@ def _refine_circle_centers(gray: np.ndarray, centers: np.ndarray) -> np.ndarray:
     refined = points.copy()
     height, width = gray.shape[:2]
     ellipse_used = 0
+    threshold_flag = cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU if black else cv2.THRESH_BINARY | cv2.THRESH_OTSU
     for index, (cx, cy) in enumerate(points):
         x0 = max(0, int(cx) - half_roi)
         x1 = min(width, int(cx) + half_roi + 1)
@@ -116,7 +117,7 @@ def _refine_circle_centers(gray: np.ndarray, centers: np.ndarray) -> np.ndarray:
         roi = gray[y0:y1, x0:x1]
         if roi.size == 0:
             continue
-        _threshold, binary = cv2.threshold(roi, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+        _threshold, binary = cv2.threshold(roi, 0, 255, threshold_flag)
         contours, _hierarchy = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
         best = None
         best_distance = spacing * 0.3
@@ -151,10 +152,12 @@ def _detect_circles(
     pattern = (config.cols, config.rows)
     flags = cv2.CALIB_CB_CLUSTERING
     flags |= cv2.CALIB_CB_ASYMMETRIC_GRID if config.asymmetric else cv2.CALIB_CB_SYMMETRIC_GRID
+    if not config.circle_black:
+        flags |= cv2.CALIB_CB_INVERT_THRESHOLD
     found, centers = cv2.findCirclesGrid(gray, pattern, flags=flags)
     if not found or centers is None:
         return BoardDetectionResult(False, message="未检测到完整圆点阵列")
-    image_points = _refine_circle_centers(gray, centers)
+    image_points = _refine_circle_centers(gray, centers, black=config.circle_black)
     object_points = _circle_object_points(config)
     overlay = frame.copy()
     cv2.drawChessboardCorners(overlay, pattern, image_points.astype(np.float32).reshape(-1, 1, 2), True)
@@ -168,13 +171,32 @@ def _detect_circles(
 
 def _new_charuco_detector(config: BoardConfig):
     dictionary = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, config.dictionary))
+    offset = max(0, int(config.charuco_min_marker_id))
+    marker_slots = (config.cols * config.rows + 1) // 2
+    if offset + marker_slots > dictionary.bytesList.shape[0]:
+        raise ValueError(
+            f"最小 marker ID {offset} 超出字典 {config.dictionary}："
+            f"剩余 {dictionary.bytesList.shape[0] - offset} 个 marker，本板需要 {marker_slots} 个"
+        )
+    if offset > 0:
+        # 板的 marker 实际从字典第 offset 个开始（如从整张板上裁下一块）：
+        # 平移词典后板内 id 仍从 0 计，检测与物点映射保持不变。
+        board_dictionary = cv2.aruco.Dictionary()
+        board_dictionary.bytesList = np.asarray(dictionary.bytesList[offset:offset + marker_slots], np.uint8)
+        board_dictionary.markerSize = int(dictionary.markerSize)
+        board_dictionary.maxCorrectionBits = 0
+    else:
+        board_dictionary = dictionary
     board = cv2.aruco.CharucoBoard(
         (config.cols, config.rows),
         config.square_size_mm,
         config.marker_size_mm,
-        dictionary,
+        board_dictionary,
     )
-    aruco_detector = cv2.aruco.ArucoDetector(dictionary, cv2.aruco.DetectorParameters())
+    if not config.charuco_origin_black:
+        # 起始格为白色：切换码格棋盘布局以匹配实板。
+        board.setLegacyPattern(True)
+    aruco_detector = cv2.aruco.ArucoDetector(board_dictionary, cv2.aruco.DetectorParameters())
     charuco_detector = cv2.aruco.CharucoDetector(
         board,
         cv2.aruco.CharucoParameters(),
