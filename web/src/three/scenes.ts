@@ -207,8 +207,14 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
     const boardPivot = pivot(poseMatrix(params.pose));
     if (layers.boards) boardPivot.add(makeBoardMesh(params.board, params.boardTexture ?? null));
     const boardExtent = Math.max(params.board.cols, params.board.rows) * params.board.square_size_mm;
+    // 教学约定：板面坐标系的 Z 轴指向相机——把框架绕板 x 轴翻转（仍为右手系），位姿数据不动。
     const boardFrame = coordinateFrame("标定板坐标系", boardExtent * 0.55, layers);
-    if (boardFrame) boardPivot.add(boardFrame);
+    if (boardFrame) {
+      const flipped = new THREE.Group();
+      flipped.rotation.x = Math.PI;
+      flipped.add(boardFrame);
+      boardPivot.add(flipped);
+    }
     if (layers.labels) {
       boardPivot.add(
         frameLabel(
@@ -226,7 +232,12 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
     if (!sameWorld) {
       const worldPivot = pivot(poseMatrix(worldPose));
       const worldFrame = coordinateFrame("世界坐标系", boardExtent * 0.5, layers);
-      if (worldFrame) worldPivot.add(worldFrame);
+      if (worldFrame) {
+        const flipped = new THREE.Group();
+        flipped.rotation.x = Math.PI;
+        flipped.add(worldFrame);
+        worldPivot.add(flipped);
+      }
       if (layers.labels) {
         worldPivot.add(
           frameLabel(
@@ -247,7 +258,12 @@ export function monoScene(params: MonoSceneParams): SceneSetup {
       const corners = boardCorners(params.board);
       ghost.add(line([...corners, corners[0]], PALETTE.mint, true));
       const truthFrame = coordinateFrame("真值标定板坐标系", boardExtent * 0.45, { ...layers, labels: false });
-      if (truthFrame) ghost.add(truthFrame);
+      if (truthFrame) {
+        const flipped = new THREE.Group();
+        flipped.rotation.x = Math.PI;
+        flipped.add(truthFrame);
+        ghost.add(flipped);
+      }
       if (layers.labels) {
         const truthLabel = screenLabel("真值板位姿", "#4ecdc4", 0.03);
         truthLabel.position.set(corners[2].x, corners[2].y, corners[2].z);
